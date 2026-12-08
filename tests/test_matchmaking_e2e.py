@@ -1,115 +1,120 @@
-"""CR-16: e2e com banco descartável e dados criados pelo próprio teste."""
-from uuid import uuid4
-
+"""E2E com Postgres descartável: contrato do Mentorship, cache e auditoria."""
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app import matcher
-from app.indexer import upsert_mentor_event
-from app.origin_client import OriginMentorStatus, StaticOriginClient
-from tests.conftest import mentor_event
+from tests.conftest import auth
 
 pytestmark = pytest.mark.db
 
-MENTORS = {
-    "m_001": dict(bio="Staff Backend Engineer, Java, Kafka e arquitetura de microsserviços.",
-                  skills=["java", "microsservicos", "arquitetura"], experience_years=9, current_load=1),
-    "m_005": dict(bio="Arquiteto Java e microsserviços, muito experiente.",
-                  skills=["java", "microsservicos", "arquitetura"], experience_years=10, current_load=3),
-    "m_008": dict(bio="Especialista em Java, segurança e arquitetura.",
-                  skills=["java", "arquitetura"], experience_years=10),
-    "m_004": dict(bio="Frontend React e TypeScript.", skills=["react", "typescript"], experience_years=7),
-}
-
-# Fonte da verdade: m_005 sem vagas, m_008 suspenso, m_004 ausente da origem.
-ORIGIN = {
-    "m_001": OriginMentorStatus("m_001", True, 2),
-    "m_005": OriginMentorStatus("m_005", True, 0),
-    "m_008": OriginMentorStatus("m_008", False, 2),
-}
-
-PAYLOAD = {
-    "mentee_need_text": "Preciso evoluir na arquitetura de microsserviços com Java.",
-    "tags": ["java", "microsservicos", "arquitetura"],
-    "filters": {"language": "pt-BR", "format": "online", "availability_slots": ["SEG_NOITE"],
-                "min_experience_years": 5},
-    "limit": 3,
-    "include_explanation": True,
+# Exatamente o JSON que o Jackson gera a partir de ExternalModels.MatchmakingRequest
+# (MentorshipPreferences com Lombok, campos nulos incluídos).
+MENTORSHIP_BODY = {
+    "menteeId": "mentee-42",
+    "preferences": {
+        "expertise": ["Java", "Microsserviços"],
+        "availableTimes": ["SEG_NOITE"],
+        "preferredLanguage": None,
+        "sessionFormat": "online",
+    },
+    "availableMentors": [
+        {"mentorId": "mentor-demo-1", "miniBio": "Engenheira de software com foco em backend Java e carreira.",
+         "areas": ["Java", "Spring Boot", "Carreira"], "schedulingLink": "https://calendar.google.com/mentor-demo-1",
+         "status": "APPROVED"},
+        {"mentorId": "mentor-demo-2", "miniBio": "Tech lead em dados e arquitetura de microsservicos.",
+         "areas": ["Microsservicos", "Docker", "Banco de Dados"],
+         "schedulingLink": "https://calendar.google.com/mentor-demo-2", "status": "APPROVED"},
+        {"mentorId": "mentor-demo-3", "miniBio": "Product manager com experiencia em startups.",
+         "areas": ["Produto", "Empreendedorismo"], "schedulingLink": "https://calendar.google.com/mentor-demo-3",
+         "status": "APPROVED"},
+        {"mentorId": "mentor-susp", "miniBio": "Java e microsserviços.", "areas": ["Java", "Microsservicos"],
+         "schedulingLink": None, "status": "SUSPENDED"},
+    ],
 }
 
 
 @pytest.fixture
-def api(clean_db, monkeypatch):
-    for mid, data in MENTORS.items():
-        upsert_mentor_event(mentor_event(mid, **data))
-    origin = StaticOriginClient(ORIGIN)
-    monkeypatch.setattr(matcher, "ResilientOriginClient", lambda: origin)
-    from app.main import app
+def client(clean_db, monkeypatch):
+    from app import main
 
-    with TestClient(app) as client:
-        yield client, origin
+    monkeypatch.setattr(main, "DATABASE_URL", clean_db)
+    with TestClient(main.app) as c:
+        yield c
 
 
-def test_health_checks_database(api):
-    client, _ = api
+def test_health_checks_database(client):
     body = client.get("/health").json()
     assert body["status"] == "ok" and body["database"] == "up"
-    assert body["version"] == "0.5.0"
+    assert body["version"] == "0.6.0"
 
 
-def test_excludes_no_slots_inactive_and_missing_and_audits_discards(api):
-    client, _ = api
-    r = client.post("/match-requests", json=PAYLOAD, headers={"Idempotency-Key": str(uuid4())})
-    assert r.status_code == 202
-    req_id = r.json()["match_request_id"]
+def test_mentorship_contract_and_audit_trail(client, clean_db):
+    r = client.post("/api/v1/matchmaking", json=MENTORSHIP_BODY,
+                    headers={**auth("ROLE_MENTEE", user_id="mentee-42"), "X-Correlation-Id": "corr-1"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert set(body) == {"mentorId", "matchScore", "confidence"}
+    assert body["mentorId"] in {"mentor-demo-1", "mentor-demo-2"}
+    assert 0.0 <= body["matchScore"] <= 1.0
+    assert body["confidence"] in {"high", "medium", "low"}
+    assert r.headers["X-Correlation-Id"] == "corr-1"
+    req_id = r.headers["X-Match-Request-Id"]
 
-    body = client.get(f"/match-requests/{req_id}").json()
-    assert body["status"] == "completed"
-    assert body["revalidation_status"] == "validated"
-    ids = [c["mentor_id"] for c in body["candidates"]]
-    assert ids == ["m_001"]
-    assert "availability_fit" in body["candidates"][0]["score_breakdown"]
+    admin = auth("ROLE_ADMIN")
+    audit = client.get(f"/api/v1/matchmaking/requests/{req_id}", headers=admin).json()
+    assert audit["status"] == "completed"
+    assert audit["chosen_mentor_id"] == body["mentorId"]
+    assert audit["correlation_id"] == "corr-1" and audit["mentee_id"] == "mentee-42"
+    assert [d["reason"] for d in audit["discards"]] == ["not_approved"]
+    assert audit["ranking"][0]["mentor_id"] == body["mentorId"]
 
-    discards = {d["mentor_id"]: d["reason"] for d in client.get(f"/match-requests/{req_id}/discards").json()}
-    assert discards["m_005"] == "no_slots"
-    assert discards["m_008"] == "inactive"
-    assert discards.get("m_004") in (None, "missing_in_origin")  # só se a busca o trouxe
-
-    audit = client.get("/decisions/m_001").json()
-    assert audit[0]["weights"]["semantic_similarity"] == pytest.approx(0.35)
-
-
-def test_idempotency_key_returns_same_request(api):
-    client, _ = api
-    key = str(uuid4())
-    a = client.post("/match-requests", json=PAYLOAD, headers={"Idempotency-Key": key}).json()
-    b = client.post("/match-requests", json=PAYLOAD, headers={"Idempotency-Key": key}).json()
-    assert a["match_request_id"] == b["match_request_id"]
+    decisions = client.get(f"/api/v1/matchmaking/decisions/{body['mentorId']}", headers=auth("ROLE_SERVICE")).json()
+    assert decisions[0]["rank_position"] == 1
+    assert decisions[0]["weights"]["semantic_similarity"] == pytest.approx(0.45)
 
 
-def test_origin_failure_falls_back_to_local_capacity(api):
-    client, origin = api
-    origin.fail = True
-    req_id = client.post("/match-requests", json=PAYLOAD).json()["match_request_id"]
-    body = client.get(f"/match-requests/{req_id}").json()
-    assert body["status"] == "completed"
-    assert body["revalidation_status"] == "unrevalidated"
-    ids = [c["mentor_id"] for c in body["candidates"]]
-    assert "m_005" not in ids  # local: current_load 3 de 3
+def test_embeddings_are_cached_by_text_hash(client, clean_db):
+    from app.embedding_cache import clear_memory_cache
 
-
-def test_ranking_is_deterministic_on_ties(clean_db):
-    import psycopg
-    from pgvector.psycopg import register_vector
-    from app.schemas import MatchRequestCreate
-
-    for mid in ("m_b", "m_a"):
-        upsert_mentor_event(mentor_event(mid))
-    origin = StaticOriginClient({m: OriginMentorStatus(m, True, 2) for m in ("m_a", "m_b")})
+    client.post("/api/v1/matchmaking", json=MENTORSHIP_BODY, headers=auth())
     with psycopg.connect(clean_db) as conn:
-        register_vector(conn)
-        runs = [
-            [c.mentor_id for c in matcher.rank_candidates(conn, MatchRequestCreate(**PAYLOAD), origin).selected]
-            for _ in range(3)
-        ]
-    assert runs[0] == ["m_a", "m_b"] and all(r == runs[0] for r in runs)
+        first = conn.execute("SELECT count(*) FROM mentor_embeddings").fetchone()[0]
+    assert first == 3  # só os elegíveis
+
+    clear_memory_cache()  # força a leitura do banco
+    client.post("/api/v1/matchmaking", json=MENTORSHIP_BODY, headers=auth())
+    with psycopg.connect(clean_db) as conn:
+        assert conn.execute("SELECT count(*) FROM mentor_embeddings").fetchone()[0] == first
+
+
+def test_no_eligible_mentor_is_404_and_audited(client, clean_db):
+    body = {**MENTORSHIP_BODY, "availableMentors": [MENTORSHIP_BODY["availableMentors"][3]]}
+    r = client.post("/api/v1/matchmaking", json=body, headers=auth())
+    assert r.status_code == 404
+    assert r.json()["error"] == "no_eligible_mentor"
+    with psycopg.connect(clean_db) as conn:
+        status, reason = conn.execute(
+            "SELECT status, failure_reason FROM match_requests WHERE id = %s",
+            (r.headers["X-Match-Request-Id"],),
+        ).fetchone()
+    assert (status, reason) == ("no_match", "no_eligible_mentor")
+
+
+def test_model_failure_is_503_and_audited_as_failed(client, clean_db, monkeypatch):
+    from app import matcher
+
+    class Broken:
+        model_name, dim, cosine_floor = "broken", 384, 0.0
+
+        def embed_query(self, text):
+            raise RuntimeError("modelo fora")
+
+    monkeypatch.setattr(matcher, "get_embedding_provider", lambda: Broken())
+    r = client.post("/api/v1/matchmaking", json=MENTORSHIP_BODY, headers=auth())
+    assert r.status_code == 503 and r.json()["error"] == "matchmaking_unavailable"
+    with psycopg.connect(clean_db) as conn:
+        status, reason = conn.execute(
+            "SELECT status, failure_reason FROM match_requests WHERE id = %s",
+            (r.headers["X-Match-Request-Id"],),
+        ).fetchone()
+    assert status == "failed" and "modelo fora" in reason

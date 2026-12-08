@@ -1,21 +1,72 @@
-from app.config import OPERATIONAL_ATTENUATION, OPERATIONAL_FIT_THRESHOLD
+"""Scoring sobre os sinais que o Profile fornece: areas e miniBio.
+
+Todos os sinais estão em escala absoluta [0, 1] (CR-07): o score de um mentor não
+depende de quem mais está na lista. O RRF (posição nos rankings vetorial e lexical)
+só desempata.
+"""
+import re
+import unicodedata
+
 from app.schemas import ScoreBreakdown, ScoreWeights
 
+# Palavras sem conteúdo técnico, já sem acento.
+STOPWORDS = {
+    "a", "o", "as", "os", "um", "uma", "uns", "umas", "de", "da", "do", "das", "dos",
+    "e", "ou", "em", "na", "no", "nas", "nos", "com", "sem", "para", "pra", "por",
+    "pelo", "pela", "que", "se", "ao", "aos", "meu", "minha", "sobre", "como", "mais",
+    "quero", "preciso", "ajuda", "busco", "aprender", "melhorar", "the", "and", "of",
+    "to", "in", "for", "with",
+}
 
-def _normalize_tokens(items: list[str]) -> set[str]:
-    return {item.strip().lower() for item in items if item.strip()}
+
+def fold(text: str) -> str:
+    """minúsculas, sem acento, separadores viram espaço ("Spring-Boot" -> "spring boot")."""
+    no_accents = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9+#]+", " ", no_accents.lower()).strip()
 
 
-def compute_skills_overlap(requested_tags: list[str], mentor_skills: list[str]) -> float:
-    req = _normalize_tokens(requested_tags)
-    if not req:
-        return 1.0
-    skills = _normalize_tokens(mentor_skills)
-    return len(req & skills) / len(req)
+def _stem(token: str) -> str:
+    # Plural simples: "microsservicos" ~ "microsservico", "apis" ~ "api".
+    return token[:-1] if len(token) > 3 and token.endswith("s") else token
+
+
+def tokens(text: str) -> set[str]:
+    return {_stem(t) for t in fold(text).split() if t not in STOPWORDS and len(t) >= 2}
+
+
+def compute_skills_overlap(expertise: list[str], areas: list[str]) -> float | None:
+    """Fração dos itens de expertise atendidos por alguma área do mentor.
+
+    Um item é atendido quando todas as suas palavras aparecem numa mesma área:
+    "Spring" casa com "Spring Boot"; "Java" não casa com "JavaScript".
+    None quando o pedido não tem expertise (o sinal não se aplica).
+    """
+    wanted = [tokens(e) for e in expertise]
+    wanted = [w for w in wanted if w]
+    if not wanted:
+        return None
+    area_sets = [tokens(a) for a in areas]
+    hits = sum(1 for w in wanted if any(w <= a for a in area_sets))
+    return hits / len(wanted)
+
+
+def compute_lexical_coverage(query_tokens: set[str], areas: list[str], mini_bio: str) -> float | None:
+    """Fração das palavras da consulta presentes no mentor. Área vale 1; só na bio vale 0,6."""
+    if not query_tokens:
+        return None
+    area_tokens = set().union(*(tokens(a) for a in areas)) if areas else set()
+    bio_tokens = tokens(mini_bio)
+    total = 0.0
+    for t in query_tokens:
+        if t in area_tokens:
+            total += 1.0
+        elif t in bio_tokens:
+            total += 0.6
+    return total / len(query_tokens)
 
 
 def rescale_cosine(cosine_sim: float, floor: float = 0.0) -> float:
-    """Leva o cosseno para [0, 1] em termos absolutos (CR-07).
+    """Leva o cosseno para [0, 1] em termos absolutos.
 
     Modelos como o e5 dão ~0.70 até para textos sem relação; o `floor` do provedor
     vira 0 e 1.0 continua 1.0.
@@ -24,116 +75,46 @@ def rescale_cosine(cosine_sim: float, floor: float = 0.0) -> float:
     return max(0.0, min(1.0, (float(cosine_sim) - floor) / (1.0 - floor)))
 
 
-def compute_hybrid_relevance(
-    cosine_sim: float, rrf_raw: float, rrf_k: int = 60, cosine_floor: float = 0.0
-) -> float:
-    max_rrf = 2.0 / (rrf_k + 1)
-    norm_rrf = max(0.0, min(1.0, float(rrf_raw) / max_rrf))
-    return (0.55 * rescale_cosine(cosine_sim, cosine_floor)) + (0.45 * norm_rrf)
+def rrf(ranks: list[int | None], k: int = 60) -> float:
+    """Reciprocal Rank Fusion. Rank None = ausente daquele ranking."""
+    return sum(1.0 / (k + r) for r in ranks if r is not None)
 
 
-def compute_seniority_fit(experience_years: int, min_experience_years: int) -> float:
-    if min_experience_years <= 0:
-        return min(1.0, experience_years / 10.0)
-    if experience_years < min_experience_years:
-        return max(0.0, experience_years / min_experience_years)
-    bonus = min(1.0, (experience_years - min_experience_years) / 5.0)
-    return 0.70 + (0.30 * bonus)
-
-
-def compute_mentor_load(available_slots: int, max_load: int) -> float:
-    capacity = max(1, max_load)
-    return max(0.0, min(1.0, available_slots / capacity))
-
-
-def compute_availability_fit(
-    requested_slots: list[str],
-    mentor_slots: list[str],
-    requested_format: str,
-    mentor_format: str,
-) -> float:
-    """CR-05: antigo goal_alignment. Mede encaixe de horário (80%) e formato (20%)."""
-    req = _normalize_tokens(requested_slots)
-    if not req:
-        slot_score = 1.0
-    else:
-        avail = _normalize_tokens(mentor_slots)
-        slot_score = len(req & avail) / len(req)
-
-    format_score = 1.0 if mentor_format == requested_format else 0.85
-    return (0.80 * slot_score) + (0.20 * format_score)
-
-
-def compute_technical_fit(
-    requested_tags: list[str], skills_score: float, cosine_sim: float, cosine_floor: float
-) -> float:
-    """Aderência técnica em escala absoluta, usada só para decidir a atenuação (CR-07).
-
-    Sem tags no pedido, skills_overlap vale 1.0 por definição e não informa nada;
-    nesse caso conta só a similaridade semântica.
-    """
-    semantic = rescale_cosine(cosine_sim, cosine_floor)
-    if not _normalize_tokens(requested_tags):
-        return semantic
-    return (skills_score + semantic) / 2.0
-
-
-def calculate_candidate_score(
+def calculate_score(
     *,
-    requested_tags: list[str],
-    mentor_skills: list[str],
-    cosine_sim: float,
-    rrf_raw: float,
-    experience_years: int,
-    min_experience_years: int,
-    available_slots: int,
-    max_load: int,
-    requested_slots: list[str],
-    mentor_slots: list[str],
-    requested_format: str,
-    mentor_format: str,
+    skills: float | None,
+    semantic: float | None,
+    lexical: float | None,
     weights: ScoreWeights,
-    cosine_floor: float = 0.0,
-    rrf_k: int = 60,
-    fit_threshold: float | None = None,
-    attenuation: float | None = None,
-) -> tuple[float, ScoreBreakdown]:
-    threshold = OPERATIONAL_FIT_THRESHOLD if fit_threshold is None else fit_threshold
-    factor = OPERATIONAL_ATTENUATION if attenuation is None else attenuation
+) -> float:
+    """Média ponderada só dos sinais que se aplicam (None fica de fora e o peso também)."""
+    pairs = [
+        (skills, weights.skills_overlap),
+        (semantic, weights.semantic_similarity),
+        (lexical, weights.lexical_coverage),
+    ]
+    used = [(v, w) for v, w in pairs if v is not None and w > 0]
+    total_weight = sum(w for _, w in used)
+    if total_weight <= 0:
+        return 0.0
+    return round(max(0.0, min(1.0, sum(v * w for v, w in used) / total_weight)), 4)
 
-    skills_score = compute_skills_overlap(requested_tags, mentor_skills)
-    hybrid_score = compute_hybrid_relevance(cosine_sim, rrf_raw, rrf_k, cosine_floor)
-    seniority_score = compute_seniority_fit(experience_years, min_experience_years)
-    load_score = compute_mentor_load(available_slots, max_load)
-    availability_score = compute_availability_fit(
-        requested_slots, mentor_slots, requested_format, mentor_format
+
+def build_breakdown(
+    skills: float | None, semantic: float | None, lexical: float | None, cosine_raw: float, rrf_score: float
+) -> ScoreBreakdown:
+    return ScoreBreakdown(
+        skills_overlap=round(skills or 0.0, 4),
+        semantic_similarity=round(semantic or 0.0, 4),
+        lexical_coverage=round(lexical or 0.0, 4),
+        cosine_raw=round(float(cosine_raw), 4),
+        rrf=round(rrf_score, 6),
     )
 
-    breakdown = ScoreBreakdown(
-        skills_overlap=round(skills_score, 4),
-        semantic_similarity=round(hybrid_score, 4),
-        seniority_fit=round(seniority_score, 4),
-        mentor_load=round(load_score, 4),
-        availability_fit=round(availability_score, 4),
-    )
 
-    w = weights
-    total_weight = (
-        w.skills_overlap + w.semantic_similarity + w.seniority_fit + w.mentor_load + w.availability_fit
-    ) or 1.0
-
-    technical_fit = compute_technical_fit(requested_tags, skills_score, cosine_sim, cosine_floor)
-    operational_multiplier = 1.0 if technical_fit >= threshold else factor
-
-    weighted_sum = (
-        breakdown.skills_overlap * w.skills_overlap
-        + breakdown.semantic_similarity * w.semantic_similarity
-        + (
-            breakdown.seniority_fit * w.seniority_fit
-            + breakdown.mentor_load * w.mentor_load
-            + breakdown.availability_fit * w.availability_fit
-        )
-        * operational_multiplier
-    ) / total_weight
-
-    return round(max(0.0, min(1.0, weighted_sum)), 4), breakdown
+def confidence_for(score: float, high: float, medium: float) -> str:
+    if score >= high:
+        return "high"
+    if score >= medium:
+        return "medium"
+    return "low"

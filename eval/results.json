@@ -1,0 +1,336 @@
+{
+  "algorithm_version": "v0.6.0-e5-hybrid",
+  "embedding_model": "intfloat/multilingual-e5-small",
+  "weights": {
+    "skills_overlap": 0.35,
+    "semantic_similarity": 0.45,
+    "lexical_coverage": 0.2
+  },
+  "baseline": {
+    "cases": [
+      {
+        "case_id": "tc_01",
+        "predicted": [
+          "m_001",
+          "m_002",
+          "m_003"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 0.5,
+        "rr": 1.0,
+        "ndcg": 0.6131471927654584
+      },
+      {
+        "case_id": "tc_02",
+        "predicted": [
+          "m_001",
+          "m_002",
+          "m_003"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 0.5,
+        "rr": 1.0,
+        "ndcg": 0.6131471927654584
+      },
+      {
+        "case_id": "tc_03",
+        "predicted": [
+          "m_002",
+          "m_001",
+          "m_003"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 0.5,
+        "rr": 1.0,
+        "ndcg": 0.6131471927654584
+      },
+      {
+        "case_id": "tc_04",
+        "predicted": [
+          "m_003",
+          "m_001",
+          "m_002"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      },
+      {
+        "case_id": "tc_05",
+        "predicted": [
+          "m_004",
+          "m_001",
+          "m_002"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      },
+      {
+        "case_id": "tc_06",
+        "predicted": [
+          "m_001",
+          "m_010"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 1.0,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      },
+      {
+        "case_id": "tc_07",
+        "predicted": [
+          "m_001",
+          "m_002",
+          "m_003"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 0.0,
+        "p": 0.0,
+        "r": 0.0,
+        "rr": 0.1111111111111111,
+        "ndcg": 0.0
+      },
+      {
+        "case_id": "tc_08",
+        "predicted": [
+          "m_001",
+          "m_002",
+          "m_003"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null
+      },
+      {
+        "case_id": "tc_09",
+        "predicted": [
+          "m_005",
+          "m_001",
+          "m_002"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      },
+      {
+        "case_id": "tc_10",
+        "predicted": [
+          "m_013",
+          "m_014",
+          "m_010"
+        ],
+        "forbidden_hits": [],
+        "order_ok": true,
+        "top1": 1.0,
+        "p": 0.6666666666666666,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      }
+    ],
+    "mean": {
+      "top1": 0.8888888888888888,
+      "p": 0.4074074074074074,
+      "r": 0.7222222222222222,
+      "rr": 0.9012345679012346,
+      "ndcg": 0.7599379531440417
+    },
+    "violations": 0,
+    "order_failures": 0
+  },
+  "hybrid": {
+    "cases": [
+      {
+        "case_id": "tc_01",
+        "predicted": [
+          "m_001",
+          "m_002",
+          "m_010"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 0.5,
+        "rr": 1.0,
+        "ndcg": 0.6131471927654584
+      },
+      {
+        "case_id": "tc_02",
+        "predicted": [
+          "m_001",
+          "m_007",
+          "m_004"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.6666666666666666,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      },
+      {
+        "case_id": "tc_03",
+        "predicted": [
+          "m_002",
+          "m_004",
+          "m_003"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 0.5,
+        "rr": 1.0,
+        "ndcg": 0.6131471927654584
+      },
+      {
+        "case_id": "tc_04",
+        "predicted": [
+          "m_003",
+          "m_006",
+          "m_012"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      },
+      {
+        "case_id": "tc_05",
+        "predicted": [
+          "m_004",
+          "m_009",
+          "m_006"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      },
+      {
+        "case_id": "tc_06",
+        "predicted": [
+          "m_001",
+          "m_010"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 1.0,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      },
+      {
+        "case_id": "tc_07",
+        "predicted": [
+          "m_003",
+          "m_010",
+          "m_009"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 0.0,
+        "p": 0.3333333333333333,
+        "r": 1.0,
+        "rr": 0.5,
+        "ndcg": 0.6309297535714575
+      },
+      {
+        "case_id": "tc_08",
+        "predicted": [
+          "m_006",
+          "m_009",
+          "m_012"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null
+      },
+      {
+        "case_id": "tc_09",
+        "predicted": [
+          "m_005",
+          "m_004",
+          "m_009"
+        ],
+        "forbidden_hits": [],
+        "order_ok": null,
+        "top1": 1.0,
+        "p": 0.3333333333333333,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      },
+      {
+        "case_id": "tc_10",
+        "predicted": [
+          "m_013",
+          "m_014",
+          "m_010"
+        ],
+        "forbidden_hits": [],
+        "order_ok": true,
+        "top1": 1.0,
+        "p": 0.6666666666666666,
+        "r": 1.0,
+        "rr": 1.0,
+        "ndcg": 1.0
+      }
+    ],
+    "mean": {
+      "top1": 0.8888888888888888,
+      "p": 0.48148148148148145,
+      "r": 0.8888888888888888,
+      "rr": 0.9444444444444444,
+      "ndcg": 0.8730249043447083
+    },
+    "violations": 0,
+    "order_failures": 0
+  },
+  "top_scores": {
+    "tc_01": 0.8262,
+    "tc_02": 0.2789,
+    "tc_03": 0.8631,
+    "tc_04": 0.8464,
+    "tc_05": 0.8113,
+    "tc_06": 0.7588,
+    "tc_07": 0.2505,
+    "tc_08": 0.2382,
+    "tc_09": 0.8498,
+    "tc_10": 0.7912
+  },
+  "deterministic": true
+}

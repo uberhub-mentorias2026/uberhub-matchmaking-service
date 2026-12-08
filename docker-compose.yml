@@ -26,9 +26,12 @@ services:
     environment:
       DATABASE_URL: postgresql://matchmaker:password@db:5432/matchmaking
       EMBEDDING_PROVIDER: e5
-      # Pesos e limiar podem ser sobrescritos aqui (CR-06 / CR-07):
-      # MATCH_WEIGHT_SEMANTIC_SIMILARITY: "0.35"
-      # OPERATIONAL_FIT_THRESHOLD: "0.25"
+      # Mesmo segredo do auth-service e do Mentorship (HS256).
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-0123456789-abcdef}
+      # Pesos e limiares podem ser sobrescritos aqui:
+      # MATCH_WEIGHT_SEMANTIC_SIMILARITY: "0.45"
+      # MATCH_CONFIDENCE_HIGH: "0.60"
+      # MATCH_CONFIDENCE_MEDIUM: "0.35"
     ports:
       - "8083:8083"
     healthcheck:

@@ -1,53 +1,38 @@
-"""Avaliação reprodutível do matchmaking (CR-02 / CR-07).
+"""Avaliação reprodutível do matchmaking (CR-02), sobre o mesmo rank_mentors da API.
 
-Um comando faz tudo: carrega os mentores pelo indexer real, roda o baseline SQL e o
-pipeline híbrido (o mesmo rank_candidates da API) e imprime as métricas.
+    python -m eval.run_eval                       # e5 (padrão)
+    EMBEDDING_PROVIDER=hashing python -m eval.run_eval
+    python -m eval.run_eval -v --out eval/results.json
+    python -m eval.run_eval --sweep-floor        # calibra EMBEDDING_COSINE_FLOOR
+    python -m eval.run_eval --floor 0.82         # avalia com outro piso, sem mexer no ambiente
 
-    python -m eval.run_eval --reset                 # e5 (padrão)
-    EMBEDDING_PROVIDER=hashing python -m eval.run_eval --reset
-    python -m eval.run_eval --reset --sweep-threshold   # calibra o limiar (CR-07)
-    python -m eval.run_eval --reset --out eval/results.json
-
---reset APAGA mentors_index e processed_events do banco em EVAL_DATABASE_URL
-(ou DATABASE_URL). Use um banco de desenvolvimento.
+Não precisa de banco: cada caso manda a lista de mentores do dataset como
+availableMentors, como o Mentorship faz. Métricas:
+  - Top-1: o mentor devolvido pela API está entre os esperados (é o que importa no contrato).
+  - P@k, R@k, MRR, nDCG@k: qualidade do ranking completo (útil para comparar versões).
+  - Proibidos: mentores que não podiam aparecer no top-k.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
-import os
 from pathlib import Path
 
-import psycopg
-from pgvector.psycopg import register_vector
-
-from app.config import ALGORITHM_VERSION, DATABASE_URL, OPERATIONAL_FIT_THRESHOLD, SCORE_WEIGHTS
+from app.config import (
+    ALGORITHM_VERSION,
+    MATCH_CONFIDENCE_HIGH,
+    MATCH_CONFIDENCE_MEDIUM,
+    SCORE_WEIGHTS,
+)
 from app.embeddings import get_embedding_provider
-from app.indexer import upsert_mentor_event
-from app.matcher import rank_candidates
-from app.origin_client import OriginMentorStatus, StaticOriginClient
-from app.reindex import reindex
-from app.schemas import MatchRequestCreate, MentorProfileEvent
+from app.embeddings import cosine
+from app.matcher import build_query_text, filter_mentors, rank_mentors
+from app.embeddings import mentor_passage_text
+from app.schemas import MatchmakingRequest
+from app.scoring import confidence_for, fold
 
 DATASET_PATH = Path(__file__).parent / "dataset.json"
-
-BASELINE_SQL = """
-    SELECT mentor_id
-    FROM mentors_index
-    WHERE is_active = TRUE
-      AND language = %(language)s
-      AND (format = %(format)s OR format = 'hibrido')
-      AND experience_years >= %(min_experience_years)s
-    ORDER BY
-      COALESCE(cardinality(ARRAY(
-          SELECT unnest(skills) INTERSECT SELECT unnest(%(tags)s::text[])
-      )), 0) DESC,
-      experience_years DESC,
-      current_load ASC,
-      mentor_id ASC
-    LIMIT %(limit)s;
-"""
 
 
 # ---------------------------------------------------------------- métricas
@@ -72,78 +57,67 @@ def ndcg_at_k(pred: list[str], rel: set[str], k: int) -> float:
     return dcg / ideal if ideal else 0.0
 
 
-# ---------------------------------------------------------------- carga
-def load_mentors(conn_url: str, mentors: list[dict], reset: bool) -> None:
-    if reset:
-        with psycopg.connect(conn_url) as conn:
-            conn.execute("TRUNCATE mentors_index, processed_events;")
-            conn.commit()
-    provider = get_embedding_provider()
-    for m in mentors:
-        event = MentorProfileEvent(event_id=f"eval-{m['mentor_id']}-v1", version=1, **m)
-        upsert_mentor_event(event, provider=provider, database_url=conn_url)
-    # Sem --reset, garante que vetores de outro modelo sejam recalculados.
-    reindex(conn_url)
-
-
-def build_origin(data: dict) -> StaticOriginClient:
-    state = {
-        m["mentor_id"]: OriginMentorStatus(
-            mentor_id=m["mentor_id"],
-            is_active=m["is_active"],
-            available_slots=max(0, m["max_load"] - m["current_load"]),
-        )
-        for m in data["mentors"]
-    }
-    for mid, ov in data.get("origin_overrides", {}).items():
-        state[mid] = OriginMentorStatus(
-            mentor_id=mid, is_active=ov["is_active"], available_slots=ov["available_slots"]
-        )
-    return StaticOriginClient(state)
-
-
 # ---------------------------------------------------------------- execução
-def run_baseline(conn: psycopg.Connection, tc: dict) -> list[str]:
-    req = tc["request"]
-    with conn.cursor() as cur:
-        cur.execute(
-            BASELINE_SQL,
-            {
-                "tags": req["tags"],
-                "language": req["filters"]["language"],
-                "format": req["filters"]["format"],
-                "min_experience_years": req["filters"]["min_experience_years"],
-                "limit": req["limit"],
-            },
-        )
-        return [r[0] for r in cur.fetchall()]
+def build_request(tc: dict, mentors: list[dict]) -> MatchmakingRequest:
+    return MatchmakingRequest.model_validate({**tc["request"], "availableMentors": mentors})
 
 
-def run_hybrid(conn, tc, origin, threshold=None) -> list[str]:
-    payload = MatchRequestCreate(**tc["request"])
-    outcome = rank_candidates(conn, payload, origin, fit_threshold=threshold)
-    return [c.mentor_id for c in outcome.selected]
+def run_baseline(request: MatchmakingRequest) -> list[str]:
+    """Baseline sem modelo: quantas expertises batem exatamente com as áreas; desempate por id."""
+    eligible, _ = filter_mentors(request)
+    wanted = {fold(e) for e in request.preferences.expertise}
+    scored = [(len(wanted & {fold(a) for a in m.areas}), m.mentor_id) for m in eligible]
+    scored.sort(key=lambda s: (-s[0], s[1]))
+    return [mid for _, mid in scored]
+
+
+def run_hybrid(request: MatchmakingRequest, provider) -> tuple[list[str], float]:
+    outcome = rank_mentors(request, provider=provider)
+    return [r.mentor_id for r in outcome.ranked], (outcome.best.total_score if outcome.best else 0.0)
+
+
+def cosine_stats(cases: list[dict], requests: dict, provider) -> dict:
+    """Cosseno consulta × mentor, separado em esperados e demais (base para o piso)."""
+    rel, other = [], []
+    for tc in cases:
+        req = requests[tc["case_id"]]
+        query = build_query_text(req)
+        if not query:
+            continue
+        q = provider.embed_query(query)
+        eligible, _ = filter_mentors(req)
+        for m in eligible:
+            c = cosine(q, provider.embed_passage(mentor_passage_text(m.mini_bio or "", m.areas)))
+            (rel if m.mentor_id in tc["expected_mentor_ids"] else other).append(c)
+
+    def pct(values: list[float], p: float) -> float:
+        values = sorted(values)
+        return values[min(len(values) - 1, int(p * (len(values) - 1) + 0.5))] if values else 0.0
+
+    return {
+        "expected": {"p10": pct(rel, 0.10), "p50": pct(rel, 0.50), "p90": pct(rel, 0.90)},
+        "others": {"p10": pct(other, 0.10), "p50": pct(other, 0.50), "p90": pct(other, 0.90)},
+    }
 
 
 def score_cases(test_cases: list[dict], predictions: dict[str, list[str]]) -> dict:
-    per_case, agg = [], {"p": [], "r": [], "rr": [], "ndcg": []}
-    violations = 0
-    order_failures = 0
+    per_case, agg = [], {"top1": [], "p": [], "r": [], "rr": [], "ndcg": []}
+    violations = order_failures = 0
     for tc in test_cases:
-        k = tc["request"]["limit"]
+        k = tc.get("k", 3)
         pred = predictions[tc["case_id"]]
         rel = set(tc["expected_mentor_ids"])
-        forbidden = sorted(set(pred) & set(tc.get("forbidden_mentor_ids", [])))
+        forbidden = sorted(set(pred[:k]) & set(tc.get("forbidden_mentor_ids", [])))
         violations += len(forbidden)
         order_ok = None
         if "expected_order" in tc:
-            exp = tc["expected_order"]
-            got = [m for m in pred if m in exp]
-            order_ok = got == exp
+            got = [m for m in pred if m in tc["expected_order"]]
+            order_ok = got == tc["expected_order"]
             order_failures += 0 if order_ok else 1
-        row = {"case_id": tc["case_id"], "predicted": pred, "forbidden_hits": forbidden, "order_ok": order_ok}
+        row = {"case_id": tc["case_id"], "predicted": pred[:k], "forbidden_hits": forbidden, "order_ok": order_ok}
         if rel:
             row.update(
+                top1=1.0 if pred and pred[0] in rel else 0.0,
                 p=precision_at_k(pred, rel, k),
                 r=recall_at_k(pred, rel, k),
                 rr=reciprocal_rank(pred, rel),
@@ -158,63 +132,84 @@ def score_cases(test_cases: list[dict], predictions: dict[str, list[str]]) -> di
 
 def fmt(mean: dict) -> str:
     return (
-        f"P@k {mean['p']:.2f} | R@k {mean['r']:.2f} | MRR {mean['rr']:.2f} | nDCG@k {mean['ndcg']:.2f}"
+        f"Top-1 {mean['top1']:.2f} | P@k {mean['p']:.2f} | R@k {mean['r']:.2f} | "
+        f"MRR {mean['rr']:.2f} | nDCG@k {mean['ndcg']:.2f}"
     )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--reset", action="store_true", help="limpa o índice antes de carregar")
-    parser.add_argument("--sweep-threshold", action="store_true", help="varre OPERATIONAL_FIT_THRESHOLD")
     parser.add_argument("--out", type=Path, help="grava os resultados em JSON")
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--floor", type=float, help="usa este EMBEDDING_COSINE_FLOOR na avaliação")
+    parser.add_argument("--sweep-floor", action="store_true", help="varre o piso do cosseno")
     args = parser.parse_args()
 
-    conn_url = os.getenv("EVAL_DATABASE_URL", DATABASE_URL)
     data = json.loads(DATASET_PATH.read_text(encoding="utf-8"))
-    cases = data["test_cases"]
+    cases, mentors = data["test_cases"], data["mentors"]
     provider = get_embedding_provider()
-    origin = build_origin(data)
+    if args.floor is not None:
+        provider.cosine_floor = args.floor
+    requests = {tc["case_id"]: build_request(tc, mentors) for tc in cases}
 
-    load_mentors(conn_url, data["mentors"], args.reset)
-
-    with psycopg.connect(conn_url) as conn:
-        register_vector(conn)
-        baseline = score_cases(cases, {tc["case_id"]: run_baseline(conn, tc) for tc in cases})
-        hybrid_preds = {tc["case_id"]: run_hybrid(conn, tc, origin) for tc in cases}
-        hybrid = score_cases(cases, hybrid_preds)
-        rerun = {tc["case_id"]: run_hybrid(conn, tc, origin) for tc in cases}
-        deterministic = rerun == hybrid_preds
-
-        sweep = []
-        if args.sweep_threshold:
-            for t in [0.0, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50]:
-                res = score_cases(cases, {tc["case_id"]: run_hybrid(conn, tc, origin, t) for tc in cases})
-                sweep.append({"threshold": t, **res["mean"], "violations": res["violations"]})
+    baseline = score_cases(cases, {cid: run_baseline(r) for cid, r in requests.items()})
+    runs = {cid: run_hybrid(r, provider) for cid, r in requests.items()}
+    hybrid = score_cases(cases, {cid: pred for cid, (pred, _) in runs.items()})
+    rerun = {cid: run_hybrid(r, provider)[0] for cid, r in requests.items()}
+    deterministic = rerun == {cid: pred for cid, (pred, _) in runs.items()}
 
     print(f"\n=== Avaliação {ALGORITHM_VERSION} | embedding={provider.model_name} ===")
-    print(f"{len(data['mentors'])} mentores, {len(cases)} casos | limiar atual {OPERATIONAL_FIT_THRESHOLD}\n")
+    print(f"{len(mentors)} mentores, {len(cases)} casos | confiança: high >= {MATCH_CONFIDENCE_HIGH}, "
+          f"medium >= {MATCH_CONFIDENCE_MEDIUM}\n")
     for b, h in zip(baseline["cases"], hybrid["cases"]):
+        top_score = runs[h["case_id"]][1]
+        conf = confidence_for(top_score, MATCH_CONFIDENCE_HIGH, MATCH_CONFIDENCE_MEDIUM)
         flags = []
         if h["forbidden_hits"]:
             flags.append(f"PROIBIDO {h['forbidden_hits']}")
         if h["order_ok"] is False:
             flags.append("ORDEM")
-        extra = f"  nDCG {h['ndcg']:.2f}" if "ndcg" in h else ""
-        print(f"[{h['case_id']}] híbrido {h['predicted']}{extra} {' '.join(flags)}")
+        if h.get("top1") == 0.0:
+            flags.append("TOP-1 ERRADO")
+        print(f"[{h['case_id']}] {h['predicted']} score {top_score:.2f} ({conf}) {' '.join(flags)}")
         if args.verbose:
             print(f"         baseline {b['predicted']}")
+            for r in rank_mentors(requests[h["case_id"]], provider=provider).ranked[:3]:
+                bd = r.score_breakdown
+                print(f"         {r.mentor_id}: score {r.total_score:.2f} | skills {bd.skills_overlap:.2f} "
+                      f"| sem {bd.semantic_similarity:.2f} (cos {bd.cosine_raw:.3f}) | lex {bd.lexical_coverage:.2f}")
     print("\n------------------------------------------------------------------")
-    print(f"Baseline SQL : {fmt(baseline['mean'])} | proibidos {baseline['violations']}")
-    print(f"Híbrido      : {fmt(hybrid['mean'])} | proibidos {hybrid['violations']}")
-    print(f"Delta P@k    : {hybrid['mean']['p'] - baseline['mean']['p']:+.2f}")
+    print(f"Baseline (áreas exatas): {fmt(baseline['mean'])} | proibidos {baseline['violations']}")
+    print(f"Híbrido                : {fmt(hybrid['mean'])} | proibidos {hybrid['violations']}")
     print(f"Determinístico (2 execuções iguais): {'sim' if deterministic else 'NÃO'}")
-    print("Métricas médias só sobre casos com expected_mentor_ids não vazio.")
+    print("Médias só sobre casos com expected_mentor_ids não vazio.")
     print("------------------------------------------------------------------")
-    if sweep:
-        print("\nVarredura do limiar de atenuação (CR-07):")
-        for s in sweep:
-            print(f"  {s['threshold']:.2f} -> {fmt(s)} | proibidos {s['violations']}")
+
+    stats = cosine_stats(cases, requests, provider)
+    print(f"\nCosseno consulta × mentor (piso atual {provider.cosine_floor:.2f}):")
+    print("  esperados : p10 {p10:.3f} | p50 {p50:.3f} | p90 {p90:.3f}".format(**stats["expected"]))
+    print("  demais    : p10 {p10:.3f} | p50 {p50:.3f} | p90 {p90:.3f}".format(**stats["others"]))
+    print("  O piso deve ficar perto do p50 dos demais: abaixo disso, o cosseno não indica relação.")
+
+    sweep = []
+    if args.sweep_floor:
+        original = provider.cosine_floor
+        print("\nVarredura do piso (EMBEDDING_COSINE_FLOOR):")
+        for floor in [0.70, 0.75, 0.78, 0.80, 0.82, 0.84, 0.86]:
+            provider.cosine_floor = floor
+            res = {cid: run_hybrid(r, provider) for cid, r in requests.items()}
+            sc = score_cases(cases, {cid: p for cid, (p, _) in res.items()})
+            tops = sorted(s for _, s in res.values())
+            sweep.append({"floor": floor, **sc["mean"], "violations": sc["violations"], "top_scores": tops})
+            print(f"  {floor:.2f} -> {fmt(sc['mean'])} | proibidos {sc['violations']} | "
+                  f"scores do 1º: {' '.join(f'{t:.2f}' for t in tops)}")
+        provider.cosine_floor = original
+
+    m = hybrid["mean"]
+    print("\nLinha para a tabela da ADR-002 (revisão v0.6.0):")
+    print(f"  | Híbrido com {provider.model_name.split('/')[-1]} (piso {provider.cosine_floor:.2f}) | "
+          + " | ".join(f"{m[k]:.2f}".replace(".", ",") for k in ("top1", "p", "r", "rr", "ndcg"))
+          + f" | {hybrid['violations']} |")
 
     if args.out:
         args.out.write_text(
@@ -223,11 +218,13 @@ def main() -> None:
                     "algorithm_version": ALGORITHM_VERSION,
                     "embedding_model": provider.model_name,
                     "weights": SCORE_WEIGHTS.model_dump(),
-                    "threshold": OPERATIONAL_FIT_THRESHOLD,
                     "baseline": baseline,
                     "hybrid": hybrid,
+                    "top_scores": {cid: s for cid, (_, s) in runs.items()},
                     "deterministic": deterministic,
-                    "sweep": sweep,
+                    "cosine_floor": provider.cosine_floor,
+                    "cosine_stats": stats,
+                    "floor_sweep": sweep,
                 },
                 ensure_ascii=False,
                 indent=2,

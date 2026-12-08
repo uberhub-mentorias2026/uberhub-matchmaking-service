@@ -1,108 +1,86 @@
-"""CR-05, CR-06, CR-07: scoring."""
+"""Scoring sobre areas e miniBio: sinais absolutos, pesos de uma fonte só."""
 import pytest
 
 from app import config
-from app.schemas import ScoreBreakdown, ScoreWeights
+from app.schemas import ScoreWeights
 from app.scoring import (
-    calculate_candidate_score,
-    compute_availability_fit,
-    compute_hybrid_relevance,
+    calculate_score,
+    compute_lexical_coverage,
     compute_skills_overlap,
-    compute_technical_fit,
+    confidence_for,
+    fold,
     rescale_cosine,
+    rrf,
+    tokens,
 )
 
 
-def _score(**kw):
-    base = dict(
-        requested_tags=["java"],
-        mentor_skills=["java"],
-        cosine_sim=0.9,
-        rrf_raw=2 / 61,
-        experience_years=8,
-        min_experience_years=5,
-        available_slots=2,
-        max_load=3,
-        requested_slots=["SEG_NOITE"],
-        mentor_slots=["SEG_NOITE"],
-        requested_format="online",
-        mentor_format="online",
-        weights=ScoreWeights(),
-        fit_threshold=0.25,
-        attenuation=0.35,
-    )
-    base.update(kw)
-    return calculate_candidate_score(**base)
+def test_fold_removes_accents_case_and_separators():
+    assert fold("Microsserviços / Spring-Boot") == "microsservicos spring boot"
+    assert tokens("Gestão de Pessoas") == {"gestao", "pessoa"}
 
 
-def test_skills_overlap():
-    assert compute_skills_overlap(["Java", "Kafka"], ["java"]) == 0.5
-    assert compute_skills_overlap([], ["java"]) == 1.0
+def test_skills_overlap_java_is_not_javascript():
+    assert compute_skills_overlap(["Java"], ["JavaScript", "Node.js"]) == 0.0
+    assert compute_skills_overlap(["Java"], ["Java", "Spring Boot"]) == 1.0
 
 
-def test_rescale_cosine_is_absolute():
-    assert rescale_cosine(0.70, floor=0.70) == 0.0
-    assert rescale_cosine(1.0, floor=0.70) == 1.0
-    assert rescale_cosine(0.85, floor=0.70) == pytest.approx(0.5)
-    assert rescale_cosine(-0.2, floor=0.0) == 0.0
+def test_skills_overlap_partial_item_and_accents():
+    # "Spring" está contido em "Spring Boot"; "microsserviços" casa com "Microsservicos".
+    assert compute_skills_overlap(["spring", "microsserviços"], ["Spring Boot", "Microsservicos"]) == 1.0
+    assert compute_skills_overlap(["Java", "Kafka"], ["Java"]) == 0.5
 
 
-def test_hybrid_relevance_max_is_one():
-    assert compute_hybrid_relevance(1.0, 2 / 61, 60) == pytest.approx(1.0)
+def test_skills_overlap_without_expertise_is_not_applicable():
+    assert compute_skills_overlap([], ["Java"]) is None
 
 
-def test_availability_fit_replaces_goal_alignment():
-    assert compute_availability_fit(["SEG_NOITE"], ["SEG_NOITE"], "online", "online") == 1.0
-    assert compute_availability_fit(["SEG_NOITE"], [], "online", "hibrido") == pytest.approx(0.17)
-    _, breakdown = _score()
-    assert "availability_fit" in breakdown.model_dump()
-    assert "goal_alignment" not in breakdown.model_dump()
+def test_lexical_coverage_weights_area_over_bio():
+    q = tokens("kafka java")
+    assert compute_lexical_coverage(q, ["Kafka", "Java"], "") == 1.0
+    assert compute_lexical_coverage(q, [], "Trabalho com Kafka e Java") == pytest.approx(0.6)
+    assert compute_lexical_coverage(set(), ["Java"], "x") is None
 
 
-def test_breakdown_reads_legacy_goal_alignment_key():
-    legacy = {"skills_overlap": 1, "semantic_similarity": 1, "seniority_fit": 1,
-              "mentor_load": 1, "goal_alignment": 0.4}
-    assert ScoreBreakdown(**legacy).availability_fit == 0.4
+def test_rescale_cosine_uses_absolute_floor():
+    assert rescale_cosine(0.70, 0.70) == 0.0
+    assert rescale_cosine(1.0, 0.70) == 1.0
+    assert rescale_cosine(0.85, 0.70) == pytest.approx(0.5)
 
 
-def test_technical_fit_without_tags_uses_only_semantics():
-    assert compute_technical_fit([], 1.0, 0.70, 0.70) == 0.0
-    assert compute_technical_fit(["java"], 1.0, 0.70, 0.70) == 0.5
+def test_rrf_ignores_missing_rank():
+    assert rrf([1, None], 60) == pytest.approx(1 / 61)
+    assert rrf([1, 1], 60) == pytest.approx(2 / 61)
 
 
-def test_attenuation_applies_below_threshold_only():
-    strong, _ = _score()
-    weak, _ = _score(requested_tags=["rust"], cosine_sim=0.1)
-    weak_no_att, _ = _score(requested_tags=["rust"], cosine_sim=0.1, fit_threshold=0.0)
-    assert strong > weak
-    assert weak < weak_no_att  # a atenuação derrubou os critérios operacionais
+def test_score_ignores_signals_that_do_not_apply():
+    w = ScoreWeights(skills_overlap=0.35, semantic_similarity=0.45, lexical_coverage=0.20)
+    full = calculate_score(skills=1.0, semantic=1.0, lexical=1.0, weights=w)
+    assert full == 1.0
+    # Sem expertise, só semântica e lexical contam, e o peso das skills some do denominador.
+    only_sem = calculate_score(skills=None, semantic=0.5, lexical=None, weights=w)
+    assert only_sem == 0.5
+    assert calculate_score(skills=None, semantic=None, lexical=None, weights=w) == 0.0
 
 
-def test_rrf_position_does_not_trigger_attenuation():
-    """CR-07: candidato tecnicamente forte não é atenuado só por estar mal no ranking RRF."""
-    first, _ = _score(rrf_raw=2 / 61)
-    last, _ = _score(rrf_raw=1 / 100)
-    _, bd = _score(rrf_raw=1 / 100)
-    op = (bd.seniority_fit * 0.15 + bd.mentor_load * 0.10 + bd.availability_fit * 0.10)
-    sem = bd.skills_overlap * 0.30 + bd.semantic_similarity * 0.35
-    assert last == pytest.approx(round(sem + op, 4), abs=1e-4)
-    assert first > last
+def test_score_is_absolute_not_relative():
+    w = ScoreWeights()
+    a = calculate_score(skills=0.0, semantic=0.1, lexical=0.0, weights=w)
+    assert a < 0.1  # um mentor ruim continua com score baixo mesmo sendo o 1º da lista
 
 
-def test_weights_single_source_and_env_override(monkeypatch):
+def test_confidence_thresholds():
+    assert confidence_for(0.8, 0.6, 0.35) == "high"
+    assert confidence_for(0.4, 0.6, 0.35) == "medium"
+    assert confidence_for(0.1, 0.6, 0.35) == "low"
+
+
+def test_weights_have_single_source_and_env_override(monkeypatch):
     assert config.load_score_weights() == ScoreWeights()
-    monkeypatch.setenv("MATCH_WEIGHT_SEMANTIC_SIMILARITY", "0.5")
-    monkeypatch.setenv("MATCH_WEIGHT_AVAILABILITY_FIT", "0")
-    w = config.load_score_weights()
-    assert w.semantic_similarity == 0.5 and w.availability_fit == 0.0
+    monkeypatch.setenv("MATCH_WEIGHT_SEMANTIC_SIMILARITY", "0.9")
+    assert config.load_score_weights().semantic_similarity == 0.9
 
 
-def test_weights_reject_all_zero():
+def test_weights_must_sum_positive():
     with pytest.raises(ValueError):
-        ScoreWeights(skills_overlap=0, semantic_similarity=0, seniority_fit=0,
-                     mentor_load=0, availability_fit=0)
-
-
-def test_score_in_unit_interval():
-    total, _ = _score()
-    assert 0.0 <= total <= 1.0
+        ScoreWeights(skills_overlap=0, semantic_similarity=0, lexical_coverage=0)

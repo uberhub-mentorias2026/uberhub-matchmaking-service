@@ -1,37 +1,111 @@
+"""Contrato HTTP e modelos internos.
+
+O contrato de POST /api/v1/matchmaking segue o que o Mentorship já envia
+(HttpMatchmakingClient / ExternalModels.java): campos em camelCase, campos extras
+ignorados e listas nulas tratadas como vazias.
+"""
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
-from pydantic import AliasChoices, BaseModel, Field, model_validator
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+MAX_MENTORS_PER_REQUEST = 500
 
 
-class MatchFilters(BaseModel):
-    language: str = Field(..., examples=["pt-BR"])
-    format: Literal["online", "presencial", "hibrido"] = "online"
-    availability_slots: list[str] = Field(default_factory=list)
-    min_experience_years: int = Field(default=0, ge=0)
+class _Contract(BaseModel):
+    # Tolerante a campos novos do Mentorship/Profile (ex.: approvedAt).
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
 
-class MatchRequestCreate(BaseModel):
-    mentee_need_text: str = Field(..., min_length=10)
-    tags: list[str] = Field(default_factory=list)
-    filters: MatchFilters
-    limit: int = Field(default=3, ge=1, le=10)
-    include_explanation: bool = False
+def _none_to_list(value: Any) -> Any:
+    return [] if value is None else value
+
+
+class MentorshipPreferences(_Contract):
+    """Espelha br.com.uberhub.mentorship.model.MentorshipPreferences."""
+
+    expertise: list[str] = Field(default_factory=list, examples=[["Java", "Spring Boot"]])
+    available_times: list[str] = Field(default_factory=list, alias="availableTimes")
+    preferred_language: str | None = Field(default=None, alias="preferredLanguage")
+    session_format: str | None = Field(default=None, alias="sessionFormat")
+    # Ainda não existe no Mentorship (lacuna listada no README do projeto).
+    # Se chegar, entra na consulta semântica junto com a expertise.
+    description: str | None = Field(default=None, max_length=2000)
+
+    _lists = field_validator("expertise", "available_times", mode="before")(_none_to_list)
+
+    @field_validator("expertise", "available_times")
+    @classmethod
+    def _strip_items(cls, items: list[str]) -> list[str]:
+        return [i.strip() for i in items if i and i.strip()]
+
+
+class AvailableMentor(_Contract):
+    """Espelha ExternalModels.MentorProfileDto (vem do Profile)."""
+
+    mentor_id: str | None = Field(default=None, alias="mentorId")
+    mini_bio: str | None = Field(default=None, alias="miniBio")
+    areas: list[str] = Field(default_factory=list)
+    scheduling_link: str | None = Field(default=None, alias="schedulingLink")
+    status: str | None = None
+
+    _areas = field_validator("areas", mode="before")(_none_to_list)
+
+
+class MatchmakingRequest(_Contract):
+    """Espelha ExternalModels.MatchmakingRequest, mais dois campos opcionais (CR-12)."""
+
+    mentee_id: str = Field(..., min_length=1, alias="menteeId")
+    preferences: MentorshipPreferences = Field(default_factory=MentorshipPreferences)
+    available_mentors: list[AvailableMentor] = Field(
+        ..., alias="availableMentors", max_length=MAX_MENTORS_PER_REQUEST
+    )
+    # CR-12 (opcionais; o Mentorship atual não envia):
+    mentorship_id: str | None = Field(default=None, alias="mentorshipId")
+    excluded_mentor_ids: list[str] = Field(default_factory=list, alias="excludedMentorIds")
+
+    _excluded = field_validator("excluded_mentor_ids", mode="before")(_none_to_list)
+
+    @field_validator("preferences", mode="before")
+    @classmethod
+    def _null_preferences(cls, value: Any) -> Any:
+        return {} if value is None else value
+
+
+Confidence = Literal["high", "medium", "low"]
+
+
+class MatchmakingResponse(BaseModel):
+    """Espelha ExternalModels.MatchmakingResponse: {mentorId, matchScore, confidence}."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    mentor_id: str = Field(..., serialization_alias="mentorId")
+    match_score: float = Field(..., ge=0.0, le=1.0, serialization_alias="matchScore")
+    confidence: Confidence
+
+
+class ErrorResponse(BaseModel):
+    """Mesmo formato do GlobalExceptionHandler do Mentorship."""
+
+    status: int
+    error: str
+    message: str
+    path: str
+    timestamp: str
 
 
 class ScoreWeights(BaseModel):
-    """Fonte única dos pesos padrão (CR-06). O ambiente sobrescreve via config.load_score_weights."""
+    """Fonte única dos pesos padrão (CR-06). O ambiente sobrescreve via config.load_score_weights.
 
-    skills_overlap: float = Field(default=0.30, ge=0.0)
-    semantic_similarity: float = Field(default=0.35, ge=0.0)
-    seniority_fit: float = Field(default=0.15, ge=0.0)
-    mentor_load: float = Field(default=0.10, ge=0.0)
-    # CR-05: antes "goal_alignment"; mede horário + formato, não objetivos.
-    availability_fit: float = Field(
-        default=0.10,
-        ge=0.0,
-        validation_alias=AliasChoices("availability_fit", "goal_alignment"),
-    )
+    Só entram sinais que o Profile fornece (miniBio e areas). Senioridade, carga e
+    disponibilidade saíram: nenhum serviço tem esses dados.
+    """
+
+    skills_overlap: float = Field(default=0.35, ge=0.0)
+    semantic_similarity: float = Field(default=0.45, ge=0.0)
+    lexical_coverage: float = Field(default=0.20, ge=0.0)
 
     @model_validator(mode="after")
     def _positive_total(self) -> "ScoreWeights":
@@ -43,44 +117,45 @@ class ScoreWeights(BaseModel):
 class ScoreBreakdown(BaseModel):
     skills_overlap: float = Field(..., ge=0.0, le=1.0)
     semantic_similarity: float = Field(..., ge=0.0, le=1.0)
-    seniority_fit: float = Field(..., ge=0.0, le=1.0)
-    mentor_load: float = Field(..., ge=0.0, le=1.0)
-    # Aceita "goal_alignment" para ler decisões antigas gravadas no banco.
-    availability_fit: float = Field(
-        ...,
-        ge=0.0,
-        le=1.0,
-        validation_alias=AliasChoices("availability_fit", "goal_alignment"),
-    )
+    lexical_coverage: float = Field(..., ge=0.0, le=1.0)
+    cosine_raw: float
+    rrf: float = Field(..., ge=0.0)
 
 
-class CandidateMatch(BaseModel):
+class RankedMentor(BaseModel):
     mentor_id: str
-    name: str
     rank: int
     total_score: float = Field(..., ge=0.0, le=1.0)
     score_breakdown: ScoreBreakdown
-    explanation: str | None = None
 
 
-class MatchRequestAccepted(BaseModel):
+DiscardReason = Literal["not_approved", "self_match", "duplicate", "excluded", "invalid"]
+
+
+class DiscardedCandidate(BaseModel):
+    """CR-11: mentor recebido e descartado antes do ranking, com o motivo."""
+
+    mentor_id: str | None
+    reason: DiscardReason
+    profile_status: str | None = None
+
+
+# --- Auditoria (somente leitura, ROLE_ADMIN/ROLE_SERVICE) ---------------------
+
+
+class MatchRequestAudit(BaseModel):
     match_request_id: UUID
-    status: Literal["processing", "completed", "failed"] = "processing"
-
-
-class MatchResultResponse(BaseModel):
-    match_request_id: UUID
-    status: Literal["processing", "completed", "failed"]
-    revalidation_status: Literal["validated", "unrevalidated", "pending"]
+    mentee_id: str | None
+    mentorship_id: str | None
+    correlation_id: str | None
+    status: str  # completed | no_match | failed (linhas antigas: processing)
+    chosen_mentor_id: str | None
+    failure_reason: str | None
     algorithm_version: str
-    candidates: list[CandidateMatch] = Field(default_factory=list)
+    duration_ms: int | None
     created_at: datetime
-
-
-class MatchFeedbackCreate(BaseModel):
-    mentor_id: str
-    decision: Literal["accepted", "rejected"]
-    reason: str | None = None
+    ranking: list[dict[str, Any]] = Field(default_factory=list)
+    discards: list[DiscardedCandidate] = Field(default_factory=list)
 
 
 class MentorDecisionAudit(BaseModel):
@@ -89,43 +164,8 @@ class MentorDecisionAudit(BaseModel):
     mentor_id: str
     rank_position: int
     total_score: float
-    score_breakdown: ScoreBreakdown
+    # dict: decisões antigas (v0.5.0) têm outro formato de breakdown e de pesos.
+    score_breakdown: dict[str, Any]
+    weights: dict[str, Any] | None = None
     algorithm_version: str
-    weights: ScoreWeights | None = None  # CR-06: pesos usados nesta decisão
     created_at: datetime
-
-
-DiscardReason = Literal["inactive", "no_slots", "missing_in_origin"]
-
-
-class DiscardedCandidate(BaseModel):
-    """CR-11: candidato recuperado pela busca e descartado na revalidação."""
-
-    mentor_id: str
-    reason: DiscardReason
-    is_active: bool | None = None
-    available_slots: int | None = None
-
-
-class MentorProfileEvent(BaseModel):
-    event_id: str = Field(..., min_length=3)
-    version: int = Field(..., ge=1)
-    mentor_id: str
-    name: str
-    bio: str
-    skills: list[str] = Field(default_factory=list)
-    language: str = "pt-BR"
-    format: Literal["online", "presencial", "hibrido"] = "online"
-    experience_years: int = Field(default=0, ge=0)
-    current_load: int = Field(default=0, ge=0)
-    max_load: int = Field(default=3, ge=1)
-    availability_slots: list[str] = Field(default_factory=list)
-    is_active: bool = True
-
-
-class EventIngestionResult(BaseModel):
-    event_id: str
-    mentor_id: str
-    version: int
-    status: Literal["applied", "duplicate_ignored", "stale_version_ignored"]
-    embedding_recomputed: bool = False

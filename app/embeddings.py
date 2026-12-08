@@ -30,6 +30,8 @@ class EmbeddingProvider(Protocol):
 
     def embed_passage(self, text: str) -> list[float]: ...
 
+    def embed_passages(self, texts: list[str]) -> list[list[float]]: ...
+
 
 class E5EmbeddingProvider:
     """multilingual-e5: exige os prefixos 'query: ' e 'passage: '."""
@@ -55,7 +57,11 @@ class E5EmbeddingProvider:
                     from sentence_transformers import SentenceTransformer
 
                     model = SentenceTransformer(self.model_name, device=self._device)
-                    dim = model.get_sentence_embedding_dimension()
+                    # sentence-transformers 5.x renomeou o método; aceita as duas versões.
+                    get_dim = getattr(model, "get_embedding_dimension", None) or (
+                        model.get_sentence_embedding_dimension
+                    )
+                    dim = get_dim()
                     if dim != self.dim:
                         raise RuntimeError(
                             f"Modelo {self.model_name} tem {dim} dimensões; "
@@ -73,6 +79,15 @@ class E5EmbeddingProvider:
 
     def embed_passage(self, text: str) -> list[float]:
         return self._encode(f"passage: {text}")
+
+    def embed_passages(self, texts: list[str]) -> list[list[float]]:
+        """Lote: os mentores sem vetor em cache são codificados numa só chamada."""
+        if not texts:
+            return []
+        vecs = self._load().encode(
+            [f"passage: {t}" for t in texts], normalize_embeddings=True, batch_size=32
+        )
+        return np.asarray(vecs, dtype=np.float32).tolist()
 
 
 class HashingEmbeddingProvider:
@@ -110,6 +125,9 @@ class HashingEmbeddingProvider:
     def embed_passage(self, text: str) -> list[float]:
         return self._encode(text)
 
+    def embed_passages(self, texts: list[str]) -> list[list[float]]:
+        return [self._encode(t) for t in texts]
+
 
 @lru_cache(maxsize=1)
 def get_embedding_provider() -> EmbeddingProvider:
@@ -127,9 +145,9 @@ def get_embedding_provider() -> EmbeddingProvider:
     raise ValueError(f"EMBEDDING_PROVIDER desconhecido: {kind!r}")
 
 
-def mentor_passage_text(bio: str, skills: list[str]) -> str:
-    """Texto do mentor que vira vetor. Mudou o texto, muda o hash, recalcula o vetor."""
-    return f"{bio.strip()} {' '.join(s.strip() for s in skills)}".strip()
+def mentor_passage_text(mini_bio: str, areas: list[str]) -> str:
+    """Texto do mentor que vira vetor (miniBio + areas). Mudou o texto, muda o hash."""
+    return f"{(mini_bio or '').strip()} {' '.join(a.strip() for a in areas)}".strip()
 
 
 def text_hash(text: str) -> str:

@@ -4,6 +4,8 @@ pydantic>=2.10.0
 psycopg[binary]>=3.2.4
 pgvector>=0.3.6
 numpy>=2.2.0
+# CR-13: JWT HS256 com o segredo compartilhado do auth-service.
+PyJWT>=2.9.0
 # CR-01: embeddings reais (intfloat/multilingual-e5-small). Puxa o torch;
 # no Docker o torch CPU é instalado antes para não baixar as libs CUDA.
 sentence-transformers>=3.3.0

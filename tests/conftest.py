@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 # Precisa vir antes de qualquer import de app.*: config lê o ambiente no import.
 os.environ.setdefault("EMBEDDING_PROVIDER", "hashing")
+os.environ.setdefault("JWT_SECRET", "segredo-de-teste-com-pelo-menos-32-bytes!!")
 
 _STATE: dict = {}
 
@@ -47,7 +48,10 @@ def _setup_database() -> str | None:
         return make_conninfo(**params)
 
     try:
-        from testcontainers.postgres import PostgresContainer
+        try:  # testcontainers 4.x novo
+            from testcontainers.community.postgres import PostgresContainer
+        except ImportError:
+            from testcontainers.postgres import PostgresContainer
     except ImportError:
         _STATE["skip"] = "defina TEST_DATABASE_URL ou instale testcontainers[postgres]"
         return None
@@ -100,31 +104,27 @@ def db_url() -> str:
 def clean_db(db_url):
     import psycopg
 
+    from app.embedding_cache import clear_memory_cache
+
+    clear_memory_cache()
     with psycopg.connect(db_url, autocommit=True) as conn:
         conn.execute(
-            "TRUNCATE mentors_index, processed_events, match_requests, "
-            "match_decisions, match_discards, match_feedback CASCADE;"
+            "TRUNCATE mentor_embeddings, match_requests, match_decisions, match_discards CASCADE;"
         )
     return db_url
 
 
-def mentor_event(mentor_id: str, version: int = 1, event_id: str | None = None, **overrides):
-    from app.schemas import MentorProfileEvent
+def make_token(roles="ROLE_MENTEE", user_id="mentee-1", expires_in=300, secret=None, **extra):
+    """JWT HS256 igual ao do auth-service: sub = e-mail, userId, roles em texto."""
+    import time
 
-    base = dict(
-        mentor_id=mentor_id,
-        name=f"Mentor {mentor_id}",
-        bio="Backend Java com Spring Boot, microsserviços e Kafka.",
-        skills=["java", "spring-boot", "microsservicos"],
-        language="pt-BR",
-        format="online",
-        experience_years=8,
-        current_load=0,
-        max_load=3,
-        availability_slots=["SEG_NOITE"],
-        is_active=True,
-    )
-    base.update(overrides)
-    return MentorProfileEvent(
-        event_id=event_id or f"{mentor_id}-v{version}", version=version, **base
-    )
+    import jwt
+
+    now = int(time.time())
+    claims = {"sub": f"{user_id}@uberhub.dev", "userId": user_id, "roles": roles,
+              "iat": now, "exp": now + expires_in, **extra}
+    return jwt.encode(claims, secret or os.environ["JWT_SECRET"], algorithm="HS256")
+
+
+def auth(roles="ROLE_MENTEE", **kw) -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_token(roles, **kw)}"}
