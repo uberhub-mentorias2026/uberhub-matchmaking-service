@@ -117,3 +117,23 @@ class ResilientOriginClient:
     def reset_circuit(cls) -> None:
         cls._consecutive_failures = 0
         cls._circuit_open_until = 0.0
+
+
+class StaticOriginClient:
+    """Origem falsa em memória para avaliação e testes (substitui o FakeOriginClient
+    que os scripts de avaliação importavam e não existia - CR-02).
+
+    `state` mapeia mentor_id -> OriginMentorStatus. Mentores fora do mapa são
+    tratados como ausentes na origem.
+    """
+
+    def __init__(self, state: dict[str, OriginMentorStatus], fail: bool = False) -> None:
+        self.state = state
+        self.fail = fail
+        self.calls = 0
+
+    def revalidate_batch(self, mentor_ids: list[str]) -> dict[str, OriginMentorStatus]:
+        self.calls += 1
+        if self.fail:
+            raise OriginServiceUnavailableError("StaticOriginClient configurado para falhar.")
+        return {mid: self.state[mid] for mid in mentor_ids if mid in self.state}

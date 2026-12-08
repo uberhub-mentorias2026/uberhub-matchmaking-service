@@ -6,11 +6,13 @@ O sistema realiza a recomendação e alocação de mentores baseando-se em um pi
 
 ## 2. Responsabilidades do Serviço
 
-- Processamento de texto via LLM (extração de tags).
+- Indexar mentores (bio + skills) com embeddings `multilingual-e5-small` e busca lexical em português.
     
-- Cálculo de score de compatibilidade mentor-mentorando.
+- Recuperar candidatos por busca híbrida (vetorial + full-text, fundidos por RRF).
     
-- Algoritmo de pontuação multi-critério.
+- Calcular o score multi-critério e registrar a decisão (pesos usados, breakdown e descartados).
+    
+- Fora do escopo atual: extração de tags por LLM e alocação da vaga (quem aloca é o Mentorship).
     
 
 ## 3. Arquitetura e Pipeline de Decisão
@@ -36,42 +38,44 @@ Para evitar alocações indevidas devido ao atraso na atualização do índice d
     
 - **Prevenção de Dados Defasados:** Como demonstrado em simulações, se o Admin aloca uma vaga e cria uma nova necessidade imediatamente, o evento de atualização do índice pode ainda não ter sido processado. A etapa de **Revalidação em lote** resolve isso, checando diretamente na fonte da verdade e removendo candidatos defasados antes do ranqueamento final.
     
-- **Alocação Atômica:** A operação de alocar a vaga ocorre junto com a revalidação e obedece à regra estrita `"só aloca se vagas > 0"`. Este é o limite final da solução de concorrência.
+- **Alocação fora do matchmaking:** O matchmaking apenas recomenda. A revalidação reduz a chance de indicar um mentor sem vaga, mas não reserva nada; a reserva atômica (`"só aloca se vagas > 0"`) pertence ao serviço que aloca.
     
 
 ## 5. Algoritmo de Scoring
 
-O cálculo do score de cada mentor utiliza a seguinte equação e distribuição de pesos:
-
 ```
 Score Total = (
-  expertise_match_weight * expertise_score +
-  availability_match_weight * availability_score +
-  language_match_weight * language_score +
-  format_match_weight * format_score +
-  experience_match_weight * experience_score
-)
+  w_skills       * skills_overlap        # tags do pedido presentes nas skills do mentor
++ w_semantic     * semantic_similarity   # 0,55 * cosseno reescalado + 0,45 * RRF normalizado
++ (w_seniority   * seniority_fit         # anos de experiência vs. mínimo pedido
++  w_load        * mentor_load           # vagas livres / capacidade
++  w_availability* availability_fit      # horários (80%) + formato (20%)
+  ) * atenuação                          # 0,35 se a aderência técnica < limiar, senão 1
+) / soma dos pesos
 ```
 
-**Pesos Padrão:**
+**Pesos padrão** (fonte única em `ScoreWeights`; sobrescreva com `MATCH_WEIGHT_<CAMPO>`):
 
-- Expertise: 0.40 (40%)
-    
-- Availability: 0.25 (25%)
-    
-- Language: 0.15 (15%)
-    
-- Format: 0.10 (10%)
-    
-- Experience: 0.10 (10%)
-    
+| Critério | Peso |
+| --- | --- |
+| skills_overlap | 0,30 |
+| semantic_similarity | 0,35 |
+| seniority_fit | 0,15 |
+| mentor_load | 0,10 |
+| availability_fit | 0,10 |
 
-## 6. Endpoints Internos
+Idioma e formato não pontuam: são pré-filtros SQL.
 
-|            |                                     |                            |
-| ---------- | ----------------------------------- | -------------------------- |
-| **Método** | **Endpoint**                        | **Descrição**              |
-| POST       | `/matchmaking`                      | Encontrar melhor mentor    |
-| POST       | `/matchmaking/batch`                | Lista ordenada de mentores |
-| POST       | `/matchmaking/score`                | Calcular score específico  |
-| GET        | `/matchmaking/decisions/{mentorId}` | Histórico de decisões      |
+## 6. Endpoints (v0.5.0)
+
+| **Método** | **Endpoint** | **Descrição** |
+| --- | --- | --- |
+| GET | `/health` | Saúde do serviço e do banco |
+| POST | `/events/mentors` | Ingestão idempotente e versionada de perfil de mentor |
+| POST | `/match-requests` | Cria pedido de match (202, assíncrono, `Idempotency-Key`) |
+| GET | `/match-requests/{id}` | Resultado ranqueado |
+| GET | `/match-requests/{id}/discards` | Candidatos descartados na revalidação e motivo |
+| POST | `/match-requests/{id}/feedback` | Aceite ou rejeição do mentor recomendado |
+| GET | `/decisions/{mentor_id}` | Histórico de decisões do mentor, com pesos usados |
+
+O contrato síncrono `POST /api/v1/matchmaking`, esperado pelo Mentorship, entra na próxima etapa.

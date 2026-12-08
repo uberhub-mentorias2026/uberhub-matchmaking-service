@@ -4,105 +4,293 @@
       "mentor_id": "m_001",
       "name": "Helena Costa",
       "bio": "Staff Backend Engineer com foco em sistemas distribuídos, mensageria com Kafka, Java e arquitetura de microsserviços resilientes.",
-      "skills": ["java", "spring-boot", "kafka", "microsservicos", "arquitetura"],
+      "skills": [
+        "java",
+        "spring-boot",
+        "kafka",
+        "microsservicos",
+        "arquitetura"
+      ],
       "language": "pt-BR",
       "format": "online",
       "experience_years": 9,
       "current_load": 1,
       "max_load": 3,
-      "availability_slots": ["SEG_NOITE", "QUA_NOITE"],
+      "availability_slots": [
+        "SEG_NOITE",
+        "QUA_NOITE"
+      ],
       "is_active": true
     },
     {
       "mentor_id": "m_002",
       "name": "Rafael Mendes",
       "bio": "Tech Lead especializado em transição de carreira para liderança técnica, gestão de conflitos em squads e engenharia de plataforma.",
-      "skills": ["lideranca", "tech-lead", "gestao", "arquitetura", "kubernetes"],
+      "skills": [
+        "lideranca",
+        "tech-lead",
+        "gestao",
+        "arquitetura",
+        "kubernetes"
+      ],
       "language": "pt-BR",
       "format": "hibrido",
       "experience_years": 11,
       "current_load": 2,
       "max_load": 3,
-      "availability_slots": ["TER_NOITE", "QUI_NOITE"],
+      "availability_slots": [
+        "TER_NOITE",
+        "QUI_NOITE"
+      ],
       "is_active": true
     },
     {
       "mentor_id": "m_003",
       "name": "Camila Nogueira",
       "bio": "Engenheira de Dados e Machine Learning, construção de pipelines ETL, modelagem em PostgreSQL e implantação de modelos em produção.",
-      "skills": ["python", "sql", "postgresql", "machine-learning", "etl"],
+      "skills": [
+        "python",
+        "sql",
+        "postgresql",
+        "machine-learning",
+        "etl"
+      ],
       "language": "pt-BR",
       "format": "online",
       "experience_years": 6,
       "current_load": 0,
       "max_load": 4,
-      "availability_slots": ["SEG_NOITE", "QUI_NOITE"],
+      "availability_slots": [
+        "SEG_NOITE",
+        "QUI_NOITE"
+      ],
       "is_active": true
     },
     {
       "mentor_id": "m_004",
       "name": "Tiago Bastos",
       "bio": "Desenvolvedor Frontend Sênior especialista em React, TypeScript, design systems, acessibilidade web e performance de renderização.",
-      "skills": ["react", "typescript", "css", "acessibilidade", "frontend"],
+      "skills": [
+        "react",
+        "typescript",
+        "css",
+        "acessibilidade",
+        "frontend"
+      ],
       "language": "pt-BR",
       "format": "online",
       "experience_years": 7,
       "current_load": 1,
       "max_load": 3,
-      "availability_slots": ["QUA_NOITE", "SEX_TARDE"],
+      "availability_slots": [
+        "QUA_NOITE",
+        "SEX_TARDE"
+      ],
       "is_active": true
     },
     {
       "mentor_id": "m_005",
       "name": "Bruna Ferreira",
       "bio": "Arquiteta de Soluções Cloud AWS, automação de infraestrutura como código com Terraform, observabilidade e FinOps.",
-      "skills": ["aws", "terraform", "devops", "observabilidade", "docker"],
+      "skills": [
+        "aws",
+        "terraform",
+        "devops",
+        "observabilidade",
+        "docker"
+      ],
       "language": "pt-BR",
       "format": "online",
       "experience_years": 8,
       "current_load": 3,
       "max_load": 3,
-      "availability_slots": ["TER_NOITE"],
+      "availability_slots": [
+        "TER_NOITE"
+      ],
       "is_active": true
     },
     {
       "mentor_id": "m_006",
       "name": "Lucas Andrade",
       "bio": "Engenheiro de Software Backend em C# e .NET, otimização de queries relacionais e integração de APIs bancárias.",
-      "skills": ["csharp", "dotnet", "sql", "apis", "backend"],
+      "skills": [
+        "csharp",
+        "dotnet",
+        "sql",
+        "apis",
+        "backend"
+      ],
       "language": "pt-BR",
       "format": "presencial",
       "experience_years": 5,
       "current_load": 1,
       "max_load": 3,
-      "availability_slots": ["SAB_MANHA"],
+      "availability_slots": [
+        "SAB_MANHA"
+      ],
       "is_active": true
     },
     {
       "mentor_id": "m_007",
       "name": "Mariana Silva",
       "bio": "Principal Engineer em sistemas de alta escala, event-driven architecture e mentoria para engenheiros plenos virarem sêniores.",
-      "skills": ["go", "sistemas-distribuidos", "event-driven", "carreira"],
+      "skills": [
+        "go",
+        "sistemas-distribuidos",
+        "event-driven",
+        "carreira"
+      ],
       "language": "pt-BR",
       "format": "online",
       "experience_years": 12,
       "current_load": 1,
       "max_load": 3,
-      "availability_slots": ["TER_NOITE", "QUI_NOITE"],
+      "availability_slots": [
+        "TER_NOITE",
+        "QUI_NOITE"
+      ],
       "is_active": true
     },
     {
       "mentor_id": "m_008",
       "name": "André Souza",
       "bio": "Especialista em Segurança da Informação, AppSec e revisão de código.",
-      "skills": ["seguranca", "appsec", "java", "arquitetura"],
+      "skills": [
+        "seguranca",
+        "appsec",
+        "java",
+        "arquitetura"
+      ],
       "language": "pt-BR",
       "format": "online",
       "experience_years": 10,
       "current_load": 0,
       "max_load": 2,
-      "availability_slots": ["SEG_NOITE"],
+      "availability_slots": [
+        "SEG_NOITE"
+      ],
       "is_active": false
+    },
+    {
+      "mentor_id": "m_009",
+      "name": "Paula Ribeiro",
+      "bio": "Desenvolvedora Fullstack JavaScript com Node.js, Express e Vue, criação de APIs REST e aplicações web.",
+      "skills": [
+        "javascript",
+        "nodejs",
+        "express",
+        "vue",
+        "frontend"
+      ],
+      "language": "pt-BR",
+      "format": "online",
+      "experience_years": 7,
+      "current_load": 0,
+      "max_load": 3,
+      "availability_slots": [
+        "SEG_NOITE",
+        "QUA_NOITE"
+      ],
+      "is_active": true
+    },
+    {
+      "mentor_id": "m_010",
+      "name": "Eduardo Lima",
+      "bio": "Especialista em JVM e ecossistema Spring: tuning de garbage collector, Kotlin no backend e migração de monólitos.",
+      "skills": [
+        "jvm",
+        "spring",
+        "kotlin",
+        "backend"
+      ],
+      "language": "pt-BR",
+      "format": "online",
+      "experience_years": 10,
+      "current_load": 1,
+      "max_load": 3,
+      "availability_slots": [
+        "SEG_NOITE"
+      ],
+      "is_active": true
+    },
+    {
+      "mentor_id": "m_011",
+      "name": "Sofia Prado",
+      "bio": "Engenheira de Segurança de Aplicações, threat modeling, OWASP Top 10 e revisão segura de código.",
+      "skills": [
+        "seguranca",
+        "appsec",
+        "owasp",
+        "threat-modeling"
+      ],
+      "language": "pt-BR",
+      "format": "online",
+      "experience_years": 8,
+      "current_load": 0,
+      "max_load": 3,
+      "availability_slots": [
+        "QUA_NOITE"
+      ],
+      "is_active": true
+    },
+    {
+      "mentor_id": "m_012",
+      "name": "Diego Martins",
+      "bio": "Engenheiro DevOps e SRE com Kubernetes, Docker, pipelines de CI/CD e observabilidade.",
+      "skills": [
+        "devops",
+        "kubernetes",
+        "docker",
+        "ci-cd",
+        "observabilidade"
+      ],
+      "language": "pt-BR",
+      "format": "online",
+      "experience_years": 7,
+      "current_load": 1,
+      "max_load": 3,
+      "availability_slots": [
+        "TER_NOITE"
+      ],
+      "is_active": true
+    },
+    {
+      "mentor_id": "m_013",
+      "name": "Ana Torres",
+      "bio": "Desenvolvedora mobile Android com Kotlin e Jetpack Compose, publicação na Play Store.",
+      "skills": [
+        "android",
+        "kotlin",
+        "mobile"
+      ],
+      "language": "pt-BR",
+      "format": "online",
+      "experience_years": 6,
+      "current_load": 0,
+      "max_load": 3,
+      "availability_slots": [
+        "SEX_TARDE"
+      ],
+      "is_active": true
+    },
+    {
+      "mentor_id": "m_014",
+      "name": "Bruno Teixeira",
+      "bio": "Desenvolvedor mobile Android com Kotlin e Jetpack Compose, publicação na Play Store.",
+      "skills": [
+        "android",
+        "kotlin",
+        "mobile"
+      ],
+      "language": "pt-BR",
+      "format": "online",
+      "experience_years": 6,
+      "current_load": 0,
+      "max_load": 3,
+      "availability_slots": [
+        "SEX_TARDE"
+      ],
+      "is_active": true
     }
   ],
   "test_cases": [
@@ -111,80 +299,250 @@
       "description": "Match direto por tags de backend Java e microsserviços",
       "request": {
         "mentee_need_text": "Preciso evoluir na arquitetura de microsserviços com Java e Spring Boot.",
-        "tags": ["java", "microsservicos", "arquitetura"],
+        "tags": [
+          "java",
+          "microsservicos",
+          "arquitetura"
+        ],
         "filters": {
           "language": "pt-BR",
           "format": "online",
-          "availability_slots": ["SEG_NOITE"],
+          "availability_slots": [
+            "SEG_NOITE"
+          ],
           "min_experience_years": 5
         },
         "limit": 3
       },
-      "expected_mentor_ids": ["m_001", "m_007"]
+      "expected_mentor_ids": [
+        "m_001",
+        "m_007"
+      ]
     },
     {
       "case_id": "tc_02",
       "description": "Gap lexical: pedido usa 'mensageria assíncrona' e 'escalabilidade', sem bater nas tags exatas",
       "request": {
         "mentee_need_text": "Quero aprender a desenhar sistemas orientados a eventos com mensageria assíncrona e alta escala.",
-        "tags": ["mensageria", "escalabilidade"],
+        "tags": [
+          "mensageria",
+          "escalabilidade"
+        ],
         "filters": {
           "language": "pt-BR",
           "format": "online",
-          "availability_slots": ["TER_NOITE"],
+          "availability_slots": [
+            "TER_NOITE"
+          ],
           "min_experience_years": 6
         },
         "limit": 3
       },
-      "expected_mentor_ids": ["m_007", "m_001"]
+      "expected_mentor_ids": [
+        "m_007",
+        "m_001"
+      ]
     },
     {
       "case_id": "tc_03",
       "description": "Transição para liderança técnica",
       "request": {
         "mentee_need_text": "Acabei de assumir meu primeiro time como Tech Lead e preciso de apoio em gestão técnica.",
-        "tags": ["lideranca", "tech-lead"],
+        "tags": [
+          "lideranca",
+          "tech-lead"
+        ],
         "filters": {
           "language": "pt-BR",
           "format": "online",
-          "availability_slots": ["TER_NOITE"],
+          "availability_slots": [
+            "TER_NOITE"
+          ],
           "min_experience_years": 5
         },
         "limit": 3
       },
-      "expected_mentor_ids": ["m_002", "m_007"]
+      "expected_mentor_ids": [
+        "m_002",
+        "m_007"
+      ]
     },
     {
       "case_id": "tc_04",
       "description": "Banco de dados e pipelines de dados",
       "request": {
         "mentee_need_text": "Busco ajuda para estruturar pipelines de ingestão de dados e tunar consultas no Postgres.",
-        "tags": ["postgresql", "etl", "python"],
+        "tags": [
+          "postgresql",
+          "etl",
+          "python"
+        ],
         "filters": {
           "language": "pt-BR",
           "format": "online",
-          "availability_slots": ["QUI_NOITE"],
+          "availability_slots": [
+            "QUI_NOITE"
+          ],
           "min_experience_years": 4
         },
         "limit": 3
       },
-      "expected_mentor_ids": ["m_003"]
+      "expected_mentor_ids": [
+        "m_003"
+      ]
     },
     {
       "case_id": "tc_05",
       "description": "Frontend moderno e interfaces",
       "request": {
         "mentee_need_text": "Quero melhorar a arquitetura de componentes React e performance no navegador.",
-        "tags": ["react", "typescript"],
+        "tags": [
+          "react",
+          "typescript"
+        ],
         "filters": {
           "language": "pt-BR",
           "format": "online",
-          "availability_slots": ["QUA_NOITE"],
+          "availability_slots": [
+            "QUA_NOITE"
+          ],
           "min_experience_years": 4
         },
         "limit": 3
       },
-      "expected_mentor_ids": ["m_004"]
+      "expected_mentor_ids": [
+        "m_004"
+      ]
+    },
+    {
+      "case_id": "tc_06",
+      "description": "Java x JavaScript: no top-2 de um pedido de backend Java não pode entrar a mentora de JavaScript",
+      "request": {
+        "mentee_need_text": "Quero aprofundar backend Java com Spring e boas práticas de APIs.",
+        "tags": [
+          "java",
+          "spring"
+        ],
+        "filters": {
+          "language": "pt-BR",
+          "format": "online",
+          "availability_slots": [
+            "SEG_NOITE"
+          ],
+          "min_experience_years": 5
+        },
+        "limit": 2
+      },
+      "expected_mentor_ids": [
+        "m_001",
+        "m_010"
+      ],
+      "forbidden_mentor_ids": [
+        "m_009"
+      ]
+    },
+    {
+      "case_id": "tc_07",
+      "description": "Sinônimo sem palavra em comum: 'coleta de lixo / máquina virtual' deve achar o especialista em JVM e garbage collector",
+      "request": {
+        "mentee_need_text": "Preciso de ajuda com ajuste fino da coleta de lixo e desempenho da máquina virtual em produção.",
+        "tags": [],
+        "filters": {
+          "language": "pt-BR",
+          "format": "online",
+          "availability_slots": [],
+          "min_experience_years": 5
+        },
+        "limit": 3
+      },
+      "expected_mentor_ids": [
+        "m_010"
+      ]
+    },
+    {
+      "case_id": "tc_08",
+      "description": "Mentora suspensa na origem não pode aparecer (índice ainda diz ativa)",
+      "request": {
+        "mentee_need_text": "Preciso de mentoria em segurança de aplicações e revisão de código seguro.",
+        "tags": [
+          "seguranca",
+          "appsec"
+        ],
+        "filters": {
+          "language": "pt-BR",
+          "format": "online",
+          "availability_slots": [],
+          "min_experience_years": 3
+        },
+        "limit": 3
+      },
+      "expected_mentor_ids": [],
+      "forbidden_mentor_ids": [
+        "m_011",
+        "m_008"
+      ]
+    },
+    {
+      "case_id": "tc_09",
+      "description": "Vaga zerada: m_005 (cloud) sem vagas, deve cair para m_012",
+      "request": {
+        "mentee_need_text": "Quero aprender infraestrutura como código, Docker e observabilidade em cloud.",
+        "tags": [
+          "devops",
+          "docker",
+          "observabilidade"
+        ],
+        "filters": {
+          "language": "pt-BR",
+          "format": "online",
+          "availability_slots": [
+            "TER_NOITE"
+          ],
+          "min_experience_years": 4
+        },
+        "limit": 3
+      },
+      "expected_mentor_ids": [
+        "m_012"
+      ],
+      "forbidden_mentor_ids": [
+        "m_005"
+      ]
+    },
+    {
+      "case_id": "tc_10",
+      "description": "Empate: dois perfis idênticos devem sair em ordem estável (desempate por mentor_id)",
+      "request": {
+        "mentee_need_text": "Quero começar a desenvolver apps Android com Kotlin.",
+        "tags": [
+          "android",
+          "kotlin"
+        ],
+        "filters": {
+          "language": "pt-BR",
+          "format": "online",
+          "availability_slots": [
+            "SEX_TARDE"
+          ],
+          "min_experience_years": 3
+        },
+        "limit": 3
+      },
+      "expected_mentor_ids": [
+        "m_013",
+        "m_014"
+      ],
+      "expected_order": [
+        "m_013",
+        "m_014"
+      ]
     }
-  ]
+  ],
+  "origin_overrides": {
+    "m_011": {
+      "is_active": false,
+      "available_slots": 3,
+      "note": "suspensa na origem, ativa no índice (evento atrasado)"
+    }
+  }
 }

@@ -17,5 +17,25 @@ services:
       timeout: 5s
       retries: 5
 
+  matchmaking:
+    build: .
+    container_name: matchmaking_service
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://matchmaker:password@db:5432/matchmaking
+      EMBEDDING_PROVIDER: e5
+      # Pesos e limiar podem ser sobrescritos aqui (CR-06 / CR-07):
+      # MATCH_WEIGHT_SEMANTIC_SIMILARITY: "0.35"
+      # OPERATIONAL_FIT_THRESHOLD: "0.25"
+    ports:
+      - "8083:8083"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8083/health').status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 volumes:
   pgdata:

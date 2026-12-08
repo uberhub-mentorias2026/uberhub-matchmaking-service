@@ -1,93 +1,115 @@
-import os
-import sys
-from pathlib import Path
+"""CR-16: e2e com banco descartável e dados criados pelo próprio teste."""
 from uuid import uuid4
+
+import pytest
 from fastapi.testclient import TestClient
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app import matcher
+from app.indexer import upsert_mentor_event
+from app.origin_client import OriginMentorStatus, StaticOriginClient
+from tests.conftest import mentor_event
 
-from app.main import app
-from app.origin_client import ResilientOriginClient
+pytestmark = pytest.mark.db
 
-client = TestClient(app)
+MENTORS = {
+    "m_001": dict(bio="Staff Backend Engineer, Java, Kafka e arquitetura de microsserviços.",
+                  skills=["java", "microsservicos", "arquitetura"], experience_years=9, current_load=1),
+    "m_005": dict(bio="Arquiteto Java e microsserviços, muito experiente.",
+                  skills=["java", "microsservicos", "arquitetura"], experience_years=10, current_load=3),
+    "m_008": dict(bio="Especialista em Java, segurança e arquitetura.",
+                  skills=["java", "arquitetura"], experience_years=10),
+    "m_004": dict(bio="Frontend React e TypeScript.", skills=["react", "typescript"], experience_years=7),
+}
+
+# Fonte da verdade: m_005 sem vagas, m_008 suspenso, m_004 ausente da origem.
+ORIGIN = {
+    "m_001": OriginMentorStatus("m_001", True, 2),
+    "m_005": OriginMentorStatus("m_005", True, 0),
+    "m_008": OriginMentorStatus("m_008", False, 2),
+}
+
+PAYLOAD = {
+    "mentee_need_text": "Preciso evoluir na arquitetura de microsserviços com Java.",
+    "tags": ["java", "microsservicos", "arquitetura"],
+    "filters": {"language": "pt-BR", "format": "online", "availability_slots": ["SEG_NOITE"],
+                "min_experience_years": 5},
+    "limit": 3,
+    "include_explanation": True,
+}
 
 
-def _sample_payload() -> dict:
-    return {
-        "mentee_need_text": "Preciso evoluir na arquitetura de microsserviços com Java e Spring Boot.",
-        "tags": ["java", "microsservicos", "arquitetura"],
-        "filters": {
-            "language": "pt-BR",
-            "format": "online",
-            "availability_slots": ["SEG_NOITE"],
-            "min_experience_years": 5,
-        },
-        "limit": 3,
-        "include_explanation": True,
-    }
+@pytest.fixture
+def api(clean_db, monkeypatch):
+    for mid, data in MENTORS.items():
+        upsert_mentor_event(mentor_event(mid, **data))
+    origin = StaticOriginClient(ORIGIN)
+    monkeypatch.setattr(matcher, "ResilientOriginClient", lambda: origin)
+    from app.main import app
+
+    with TestClient(app) as client:
+        yield client, origin
 
 
-def test_idempotency_and_validated_match_flow() -> None:
-    ResilientOriginClient.reset_circuit()
-    os.environ["SIMULATE_ORIGIN_FAILURE"] = "false"
-    idem_key = f"test-idem-{uuid4()}"
+def test_health_checks_database(api):
+    client, _ = api
+    body = client.get("/health").json()
+    assert body["status"] == "ok" and body["database"] == "up"
+    assert body["version"] == "0.5.0"
 
-    r1 = client.post(
-        "/match-requests",
-        json=_sample_payload(),
-        headers={"Idempotency-Key": idem_key},
-    )
-    assert r1.status_code == 202
-    req_id = r1.json()["match_request_id"]
 
-    # Reenvio com mesma Idempotency-Key deve retornar exatamente o mesmo UUID
-    r2 = client.post(
-        "/match-requests",
-        json=_sample_payload(),
-        headers={"Idempotency-Key": idem_key},
-    )
-    assert r2.status_code == 202
-    assert r2.json()["match_request_id"] == req_id
+def test_excludes_no_slots_inactive_and_missing_and_audits_discards(api):
+    client, _ = api
+    r = client.post("/match-requests", json=PAYLOAD, headers={"Idempotency-Key": str(uuid4())})
+    assert r.status_code == 202
+    req_id = r.json()["match_request_id"]
 
-    res = client.get(f"/match-requests/{req_id}")
-    assert res.status_code == 200
-    body = res.json()
+    body = client.get(f"/match-requests/{req_id}").json()
     assert body["status"] == "completed"
     assert body["revalidation_status"] == "validated"
-    assert len(body["candidates"]) >= 1
-    assert body["candidates"][0]["mentor_id"] == "m_001"
-    assert body["candidates"][0]["explanation"] is not None
+    ids = [c["mentor_id"] for c in body["candidates"]]
+    assert ids == ["m_001"]
+    assert "availability_fit" in body["candidates"][0]["score_breakdown"]
 
-    # Submete feedback positivo para a mentora recomendada
-    fb = client.post(
-        f"/match-requests/{req_id}/feedback",
-        json={"mentor_id": "m_001", "decision": "accepted", "reason": "Excelente fit técnico"},
-    )
-    assert fb.status_code == 201
-    assert fb.json()["decision"] == "accepted"
+    discards = {d["mentor_id"]: d["reason"] for d in client.get(f"/match-requests/{req_id}/discards").json()}
+    assert discards["m_005"] == "no_slots"
+    assert discards["m_008"] == "inactive"
+    assert discards.get("m_004") in (None, "missing_in_origin")  # só se a busca o trouxe
 
-
-def test_origin_failure_graceful_fallback() -> None:
-    ResilientOriginClient.reset_circuit()
-    os.environ["SIMULATE_ORIGIN_FAILURE"] = "true"
-    try:
-        r = client.post("/match-requests", json=_sample_payload())
-        assert r.status_code == 202
-        req_id = r.json()["match_request_id"]
-
-        res = client.get(f"/match-requests/{req_id}")
-        assert res.status_code == 200
-        body = res.json()
-        assert body["status"] == "completed"
-        assert body["revalidation_status"] == "unrevalidated"
-        assert len(body["candidates"]) >= 1
-    finally:
-        os.environ["SIMULATE_ORIGIN_FAILURE"] = "false"
-        ResilientOriginClient.reset_circuit()
+    audit = client.get("/decisions/m_001").json()
+    assert audit[0]["weights"]["semantic_similarity"] == pytest.approx(0.35)
 
 
-if __name__ == "__main__":
-    test_idempotency_and_validated_match_flow()
-    print("[OK] test_idempotency_and_validated_match_flow")
-    test_origin_failure_graceful_fallback()
-    print("[OK] test_origin_failure_graceful_fallback")
+def test_idempotency_key_returns_same_request(api):
+    client, _ = api
+    key = str(uuid4())
+    a = client.post("/match-requests", json=PAYLOAD, headers={"Idempotency-Key": key}).json()
+    b = client.post("/match-requests", json=PAYLOAD, headers={"Idempotency-Key": key}).json()
+    assert a["match_request_id"] == b["match_request_id"]
+
+
+def test_origin_failure_falls_back_to_local_capacity(api):
+    client, origin = api
+    origin.fail = True
+    req_id = client.post("/match-requests", json=PAYLOAD).json()["match_request_id"]
+    body = client.get(f"/match-requests/{req_id}").json()
+    assert body["status"] == "completed"
+    assert body["revalidation_status"] == "unrevalidated"
+    ids = [c["mentor_id"] for c in body["candidates"]]
+    assert "m_005" not in ids  # local: current_load 3 de 3
+
+
+def test_ranking_is_deterministic_on_ties(clean_db):
+    import psycopg
+    from pgvector.psycopg import register_vector
+    from app.schemas import MatchRequestCreate
+
+    for mid in ("m_b", "m_a"):
+        upsert_mentor_event(mentor_event(mid))
+    origin = StaticOriginClient({m: OriginMentorStatus(m, True, 2) for m in ("m_a", "m_b")})
+    with psycopg.connect(clean_db) as conn:
+        register_vector(conn)
+        runs = [
+            [c.mentor_id for c in matcher.rank_candidates(conn, MatchRequestCreate(**PAYLOAD), origin).selected]
+            for _ in range(3)
+        ]
+    assert runs[0] == ["m_a", "m_b"] and all(r == runs[0] for r in runs)

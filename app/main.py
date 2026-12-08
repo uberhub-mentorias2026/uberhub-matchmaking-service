@@ -1,15 +1,17 @@
 from contextlib import asynccontextmanager
 from uuid import UUID, uuid4
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, status
+from fastapi.responses import JSONResponse
 import psycopg
 from psycopg.types.json import Jsonb
 
-from app.config import ALGORITHM_VERSION, DATABASE_URL
+from app.config import ALGORITHM_VERSION, DATABASE_URL, SERVICE_VERSION
 from app.event_consumer import event_consumer
 from app.indexer import upsert_mentor_event
 from app.matcher import process_match_request
 from app.schemas import (
     CandidateMatch,
+    DiscardedCandidate,
     EventIngestionResult,
     MatchFeedbackCreate,
     MatchRequestAccepted,
@@ -18,6 +20,7 @@ from app.schemas import (
     MentorDecisionAudit,
     MentorProfileEvent,
     ScoreBreakdown,
+    ScoreWeights,
 )
 
 
@@ -28,12 +31,31 @@ async def lifespan(app: FastAPI):
     await event_consumer.stop()
 
 
-app = FastAPI(title="Matchmaking Service", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="Matchmaking Service", version=SERVICE_VERSION, lifespan=lifespan)
 
 
 @app.get("/health")
-def healthcheck() -> dict[str, str]:
-    return {"status": "ok"}
+def healthcheck():
+    """CR-15: só responde ok se o banco responder."""
+    try:
+        with psycopg.connect(DATABASE_URL, connect_timeout=2) as conn:
+            conn.execute("SELECT 1;")
+    except Exception as exc:  # noqa: BLE001 - qualquer falha de banco derruba o health
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "unavailable",
+                "database": "down",
+                "detail": type(exc).__name__,
+                "version": SERVICE_VERSION,
+            },
+        )
+    return {
+        "status": "ok",
+        "database": "up",
+        "version": SERVICE_VERSION,
+        "algorithm_version": ALGORITHM_VERSION,
+    }
 
 
 @app.post(
@@ -191,7 +213,7 @@ def get_mentor_decisions(mentor_id: str, limit: int = 20) -> list[MentorDecision
             cur.execute(
                 """
                 SELECT id, match_request_id, mentor_id, rank_position,
-                       total_score, score_breakdown, algorithm_version, created_at
+                       total_score, score_breakdown, algorithm_version, created_at, weights
                 FROM match_decisions
                 WHERE mentor_id = %s
                 ORDER BY created_at DESC
@@ -211,6 +233,31 @@ def get_mentor_decisions(mentor_id: str, limit: int = 20) -> list[MentorDecision
             score_breakdown=ScoreBreakdown(**row[5]),
             algorithm_version=row[6],
             created_at=row[7],
+            weights=ScoreWeights(**row[8]) if row[8] else None,
         )
         for row in rows
+    ]
+
+
+@app.get(
+    "/match-requests/{match_request_id}/discards",
+    response_model=list[DiscardedCandidate],
+)
+def get_match_discards(match_request_id: UUID) -> list[DiscardedCandidate]:
+    """CR-11: candidatos descartados na revalidação e o motivo."""
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT mentor_id, reason, is_active, available_slots
+                FROM match_discards
+                WHERE match_request_id = %s
+                ORDER BY created_at, mentor_id;
+                """,
+                (match_request_id,),
+            )
+            rows = cur.fetchall()
+    return [
+        DiscardedCandidate(mentor_id=r[0], reason=r[1], is_active=r[2], available_slots=r[3])
+        for r in rows
     ]

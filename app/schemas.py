@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 
 class MatchFilters(BaseModel):
@@ -20,11 +20,24 @@ class MatchRequestCreate(BaseModel):
 
 
 class ScoreWeights(BaseModel):
-    skills_overlap: float = 0.30
-    semantic_similarity: float = 0.30
-    seniority_fit: float = 0.15
-    mentor_load: float = 0.15
-    goal_alignment: float = 0.10
+    """Fonte única dos pesos padrão (CR-06). O ambiente sobrescreve via config.load_score_weights."""
+
+    skills_overlap: float = Field(default=0.30, ge=0.0)
+    semantic_similarity: float = Field(default=0.35, ge=0.0)
+    seniority_fit: float = Field(default=0.15, ge=0.0)
+    mentor_load: float = Field(default=0.10, ge=0.0)
+    # CR-05: antes "goal_alignment"; mede horário + formato, não objetivos.
+    availability_fit: float = Field(
+        default=0.10,
+        ge=0.0,
+        validation_alias=AliasChoices("availability_fit", "goal_alignment"),
+    )
+
+    @model_validator(mode="after")
+    def _positive_total(self) -> "ScoreWeights":
+        if sum(self.model_dump().values()) <= 0:
+            raise ValueError("A soma dos pesos precisa ser maior que zero.")
+        return self
 
 
 class ScoreBreakdown(BaseModel):
@@ -32,7 +45,13 @@ class ScoreBreakdown(BaseModel):
     semantic_similarity: float = Field(..., ge=0.0, le=1.0)
     seniority_fit: float = Field(..., ge=0.0, le=1.0)
     mentor_load: float = Field(..., ge=0.0, le=1.0)
-    goal_alignment: float = Field(..., ge=0.0, le=1.0)
+    # Aceita "goal_alignment" para ler decisões antigas gravadas no banco.
+    availability_fit: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        validation_alias=AliasChoices("availability_fit", "goal_alignment"),
+    )
 
 
 class CandidateMatch(BaseModel):
@@ -72,7 +91,20 @@ class MentorDecisionAudit(BaseModel):
     total_score: float
     score_breakdown: ScoreBreakdown
     algorithm_version: str
+    weights: ScoreWeights | None = None  # CR-06: pesos usados nesta decisão
     created_at: datetime
+
+
+DiscardReason = Literal["inactive", "no_slots", "missing_in_origin"]
+
+
+class DiscardedCandidate(BaseModel):
+    """CR-11: candidato recuperado pela busca e descartado na revalidação."""
+
+    mentor_id: str
+    reason: DiscardReason
+    is_active: bool | None = None
+    available_slots: int | None = None
 
 
 class MentorProfileEvent(BaseModel):
@@ -96,3 +128,4 @@ class EventIngestionResult(BaseModel):
     mentor_id: str
     version: int
     status: Literal["applied", "duplicate_ignored", "stale_version_ignored"]
+    embedding_recomputed: bool = False

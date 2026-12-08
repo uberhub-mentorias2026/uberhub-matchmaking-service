@@ -1,0 +1,8 @@
+-r requirements.txt
+pytest>=8.3.0
+# Cliente HTTP do TestClient. httpx2 é o pacote que o Starlette 1.x pede
+# (não é erro de digitação); httpx cobre versões antigas do Starlette.
+httpx2>=2.0.0
+httpx>=0.28.0
+# Postgres descartável nos testes com banco quando TEST_DATABASE_URL não está definido.
+testcontainers[postgres]>=4.8.0
