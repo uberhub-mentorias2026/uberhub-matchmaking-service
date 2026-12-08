@@ -44,7 +44,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install --index-url https://download.pytorch.org/whl/cpu torch   # opcional: evita CUDA
 pip install -r requirements-dev.txt
 docker compose up -d db
-uvicorn app.main:app --port 8083 --reload
+uvicorn app.main:app --port 8083 --http h11 --reload
 ```
 
 ## Testes
@@ -73,7 +73,7 @@ python -m eval.run_eval -v --out eval/results.json      # não precisa de banco
 | `ACCEPTED_MENTOR_STATUSES` | `APPROVED` | Status do Profile considerados elegíveis |
 | `EMBEDDING_PROVIDER` | `e5` | `e5` (produção) ou `hashing` (dublê de teste) |
 | `EMBEDDING_MODEL_NAME` | `intfloat/multilingual-e5-small` | Modelo (precisa ter 384 dimensões) |
-| `EMBEDDING_COSINE_FLOOR` | `0.70` | Cosseno típico de textos sem relação no e5 |
+| `EMBEDDING_COSINE_FLOOR` | `0.80` | Piso do cosseno no e5-small (calibrado com `eval.run_eval --sweep-floor`) |
 | `EMBEDDING_WARMUP` | `true` | Carrega o modelo na subida |
 | `MATCH_WEIGHT_<CAMPO>` | ver `ScoreWeights` | Sobrescreve um peso |
 | `MATCH_CONFIDENCE_HIGH` / `_MEDIUM` | `0.60` / `0.35` | Limiares de `confidence` |

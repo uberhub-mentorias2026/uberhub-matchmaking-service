@@ -76,13 +76,16 @@ def test_mentorship_contract_and_audit_trail(client, clean_db):
 def test_embeddings_are_cached_by_text_hash(client, clean_db):
     from app.embedding_cache import clear_memory_cache
 
-    client.post("/api/v1/matchmaking", json=MENTORSHIP_BODY, headers=auth())
+    first_resp = client.post("/api/v1/matchmaking", json=MENTORSHIP_BODY, headers=auth())
+    assert first_resp.status_code == 200, first_resp.text
     with psycopg.connect(clean_db) as conn:
         first = conn.execute("SELECT count(*) FROM mentor_embeddings").fetchone()[0]
     assert first == 3  # só os elegíveis
 
     clear_memory_cache()  # força a leitura do banco
-    client.post("/api/v1/matchmaking", json=MENTORSHIP_BODY, headers=auth())
+    second = client.post("/api/v1/matchmaking", json=MENTORSHIP_BODY, headers=auth())
+    assert second.status_code == 200, second.text  # vetor lido do banco (pgvector Vector)
+    assert second.json() == first_resp.json()
     with psycopg.connect(clean_db) as conn:
         assert conn.execute("SELECT count(*) FROM mentor_embeddings").fetchone()[0] == first
 

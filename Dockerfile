@@ -25,4 +25,6 @@ RUN useradd --create-home --uid 10001 appuser && chown -R appuser /app /opt/hf
 USER appuser
 
 EXPOSE 8083
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8083"]
+# --http h11: o RestClient do Java (JDK HttpClient) manda "Upgrade: h2c"; o parser
+# httptools descarta o corpo nesses pedidos (400 "body: Field required"). O h11 ignora o upgrade.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8083", "--http", "h11"]

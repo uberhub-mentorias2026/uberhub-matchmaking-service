@@ -37,6 +37,13 @@ def _mem_put(key: tuple[str, str], vec: list[float]) -> None:
             _memory.popitem(last=False)
 
 
+def _to_list(emb) -> list[float]:
+    """pgvector >= 0.3 devolve `Vector` (não iterável); versões antigas, ndarray ou lista."""
+    if hasattr(emb, "to_list"):
+        return [float(x) for x in emb.to_list()]
+    return [float(x) for x in emb]
+
+
 def clear_memory_cache() -> None:
     with _lock:
         _memory.clear()
@@ -69,7 +76,7 @@ def get_passage_vectors(
                     (model, missing),
                 )
                 for h, emb in cur.fetchall():
-                    vec = [float(x) for x in emb]
+                    vec = _to_list(emb)
                     found[h] = vec
                     _mem_put((model, h), vec)
         except psycopg.Error as exc:
